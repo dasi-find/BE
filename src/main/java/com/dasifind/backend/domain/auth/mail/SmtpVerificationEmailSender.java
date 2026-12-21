@@ -24,7 +24,7 @@ public class SmtpVerificationEmailSender implements VerificationEmailSender {
         SimpleMailMessage message = new SimpleMailMessage();
         message.setFrom(from);
         message.setTo(email);
-        message.setSubject("[다시찾음] 이메일 인증번호를 안내해 드려요");
+        message.setSubject("[Refind] 이메일 인증번호를 안내해 드려요");
         message.setText("%s\n\n인증번호는 %d분 동안 유효합니다."
                 .formatted(verificationCode, expiresInMinutes));
         mailSender.send(message);
