@@ -9,11 +9,11 @@ public record SearchCardUpdateResDTO(
         boolean rematchScheduled
 ) {
 
-    public static SearchCardUpdateResDTO from(SearchCard searchCard) {
+    public static SearchCardUpdateResDTO from(SearchCard searchCard, boolean scheduled) {
         return new SearchCardUpdateResDTO(
                 searchCard.getId(),
                 searchCard.getStatus(),
-                false
+                scheduled
         );
     }
 }

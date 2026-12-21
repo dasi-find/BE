@@ -20,9 +20,16 @@ public record AiAnalysisProperties(
     }
 
     public String endpoint() {
-        String normalizedBaseUrl = baseUrl.endsWith("/")
+        return normalizedBaseUrl() + path;
+    }
+
+    public String rankingEndpoint() {
+        return normalizedBaseUrl() + "/v1/rankings";
+    }
+
+    private String normalizedBaseUrl() {
+        return baseUrl.endsWith("/")
                 ? baseUrl.substring(0, baseUrl.length() - 1)
                 : baseUrl;
-        return normalizedBaseUrl + path;
     }
 }

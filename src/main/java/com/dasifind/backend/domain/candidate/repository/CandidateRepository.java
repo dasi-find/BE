@@ -25,6 +25,9 @@ public interface CandidateRepository extends JpaRepository<Candidate, Long> {
 
     Optional<Candidate> findBySearchCardIdAndPoliceItemId(Long searchCardId, Long policeItemId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<Candidate> findBySearchCardIdAndPoliceItemIdInOrderByIdAsc(Long cardId, Collection<Long> ids);
+
     @Query("select c.searchCard.id as searchCardId, count(c) as candidateCount, max(c.totalScore) as bestCandidateScore"
             + " from Candidate c where c.searchCard.userId = :userId and c.searchCard.id in :cardIds and "
             + CURRENT + " and " + INCLUDED + " and c.totalScore is not null group by c.searchCard.id")

@@ -1,5 +1,6 @@
 package com.dasifind.backend.domain.searchcard.service;
 
+import com.dasifind.backend.domain.candidate.matching.CardMatching;
 import com.dasifind.backend.domain.searchcard.analysis.client.AiAnalysisClientResDTO;
 import com.dasifind.backend.domain.searchcard.analysis.entity.SearchCardAnalysis;
 import com.dasifind.backend.domain.searchcard.analysis.repository.SearchCardAnalysisRepository;
@@ -49,6 +50,9 @@ class SearchCardUpdateServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private CardMatching matching;
+
     private SearchCardUpdateService service;
 
     @BeforeEach
@@ -57,7 +61,8 @@ class SearchCardUpdateServiceTest {
                 searchCardRepository,
                 lostLocationRepository,
                 searchCardAnalysisRepository,
-                userRepository
+                userRepository,
+                matching
         );
     }
 

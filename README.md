@@ -69,7 +69,7 @@ AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001
 반환합니다. 사진은 선택 사항이며 사진 없이 분석할 때는 `imageIds`를 빈
 배열로 전달합니다. BE와 AI 사이의 요청·응답 형식은
 [`docs/integration/ai-analysis-api.md`](docs/integration/ai-analysis-api.md)를
-참고합니다. 사진 없는 등록과 후보 순위 확인은 [로컬 연동 테스트](docs/integration/local-ai.md)로 재현할 수 있습니다.
+참고합니다. 목록 수집부터 수색카드 등록·수정 후 자동 비교까지의 실행 방법은 [경찰 습득물 연동과 테스트](docs/integration/local-ai.md)에 정리했습니다.
 
 ## 실행
 

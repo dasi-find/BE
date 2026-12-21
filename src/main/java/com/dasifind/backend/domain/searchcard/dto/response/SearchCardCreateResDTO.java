@@ -13,6 +13,7 @@ public record SearchCardCreateResDTO(
 ) {
 
     public static SearchCardCreateResDTO from(SearchCard searchCard) {
+        // Only committed candidates count. Ranking starts after this transaction commits.
         return new SearchCardCreateResDTO(
                 searchCard.getId(),
                 searchCard.getStatus(),
