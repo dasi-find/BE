@@ -30,7 +30,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest
+@SpringBootTest(properties = "app.ai.analysis.base-url=")
 @ActiveProfiles("test")
 @Transactional
 class SearchCardUpdateIntegrationTest {

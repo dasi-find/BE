@@ -1,5 +1,6 @@
 package com.dasifind.backend.domain.searchcard.service;
 
+import com.dasifind.backend.domain.candidate.matching.CardMatching;
 import com.dasifind.backend.domain.searchcard.analysis.entity.SearchCardAnalysis;
 import com.dasifind.backend.domain.searchcard.analysis.repository.SearchCardAnalysisRepository;
 import com.dasifind.backend.domain.searchcard.dto.request.SearchCardCreateReqDTO;
@@ -29,19 +30,22 @@ public class SearchCardCreateService {
     private final SearchCardAnalysisRepository searchCardAnalysisRepository;
     private final SearchCardImageRepository searchCardImageRepository;
     private final UserRepository userRepository;
+    private final CardMatching matching;
 
     public SearchCardCreateService(
             SearchCardRepository searchCardRepository,
             LostLocationRepository lostLocationRepository,
             SearchCardAnalysisRepository searchCardAnalysisRepository,
             SearchCardImageRepository searchCardImageRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            CardMatching matching
     ) {
         this.searchCardRepository = searchCardRepository;
         this.lostLocationRepository = lostLocationRepository;
         this.searchCardAnalysisRepository = searchCardAnalysisRepository;
         this.searchCardImageRepository = searchCardImageRepository;
         this.userRepository = userRepository;
+        this.matching = matching;
     }
 
     @Transactional
@@ -70,6 +74,7 @@ public class SearchCardCreateService {
         ));
         images.forEach(image -> image.attachTo(searchCard.getId()));
 
+        matching.request(searchCard);
         return SearchCardCreateResDTO.from(searchCard);
     }
 

@@ -1,5 +1,6 @@
 package com.dasifind.backend.domain.searchcard.service;
 
+import com.dasifind.backend.domain.candidate.matching.CardMatching;
 import com.dasifind.backend.domain.searchcard.analysis.entity.SearchCardAnalysis;
 import com.dasifind.backend.domain.searchcard.analysis.repository.SearchCardAnalysisRepository;
 import com.dasifind.backend.domain.searchcard.dto.request.SearchCardLostLocationReqDTO;
@@ -26,17 +27,20 @@ public class SearchCardUpdateService {
     private final LostLocationRepository lostLocationRepository;
     private final SearchCardAnalysisRepository searchCardAnalysisRepository;
     private final UserRepository userRepository;
+    private final CardMatching matching;
 
     public SearchCardUpdateService(
             SearchCardRepository searchCardRepository,
             LostLocationRepository lostLocationRepository,
             SearchCardAnalysisRepository searchCardAnalysisRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+            CardMatching matching
     ) {
         this.searchCardRepository = searchCardRepository;
         this.lostLocationRepository = lostLocationRepository;
         this.searchCardAnalysisRepository = searchCardAnalysisRepository;
         this.userRepository = userRepository;
+        this.matching = matching;
     }
 
     @Transactional
@@ -63,7 +67,8 @@ public class SearchCardUpdateService {
         searchCardRepository.flush();
         searchCardAnalysisRepository.deleteById(previousAnalysisId);
 
-        return SearchCardUpdateResDTO.from(searchCard);
+        boolean scheduled = matching.request(searchCard);
+        return SearchCardUpdateResDTO.from(searchCard, scheduled);
     }
 
     private void validateUser(Long userId) {

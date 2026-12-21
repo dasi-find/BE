@@ -1,0 +1,110 @@
+package com.dasifind.backend.domain.policeitem.importer;
+
+import com.dasifind.backend.domain.policeitem.entity.PoliceItem;
+import com.dasifind.backend.domain.policeitem.importer.FoundItemRow.Key;
+import com.dasifind.backend.domain.policeitem.repository.PoliceItemRepository;
+import jakarta.persistence.EntityManager;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.JsonParser;
+import tools.jackson.core.JsonToken;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectReader;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.DateTimeException;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+@Service
+public class PoliceItemImporter {
+    private static final int BATCH_SIZE = 250;
+    private final PoliceItemRepository items;
+    private final EntityManager em;
+    private final ObjectReader reader;
+
+    public PoliceItemImporter(PoliceItemRepository items, EntityManager em, ObjectMapper mapper) {
+        this.items = items;
+        this.em = em;
+        this.reader = mapper.reader()
+                .with(DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY)
+                .without(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    }
+
+    public record ImportResult(int inserted, int updated, int unchanged) {}
+
+    @Transactional
+    public ImportResult importFile(Path path) {
+        if (!Files.isRegularFile(path)) throw new IllegalArgumentException("Expected a local police item file");
+        var seen = new HashSet<Key>();
+        var batch = new ArrayList<FoundItemRow>(BATCH_SIZE);
+        var result = new ImportResult(0, 0, 0);
+        int rowNumber = 0;
+        try (JsonParser parser = reader.createParser(path)) {
+            if (parser.nextToken() != JsonToken.START_ARRAY) throw new IllegalArgumentException("Expected a JSON array");
+            while (parser.nextToken() != JsonToken.END_ARRAY) {
+                rowNumber++;
+                if (parser.currentToken() != JsonToken.START_OBJECT) throw invalidRow(rowNumber);
+                try {
+                    batch.add(FoundItemRow.parse(reader.readTree(parser)));
+                } catch (JacksonException | IllegalArgumentException | DateTimeException invalid) {
+                    throw invalidRow(rowNumber);
+                }
+                if (batch.size() == BATCH_SIZE) {
+                    result = apply(batch, seen, result);
+                    batch.clear();
+                }
+            }
+            if (parser.nextToken() != null) throw new IllegalArgumentException("Unexpected trailing JSON");
+        } catch (JacksonException invalid) {
+            // Jackson diagnostics may include the original record or a local file path.
+            throw new IllegalArgumentException("Cannot read police item JSON near row " + (rowNumber + 1));
+        }
+        return batch.isEmpty() ? result : apply(batch, seen, result);
+    }
+
+    private ImportResult apply(List<FoundItemRow> batch, Set<Key> seen, ImportResult previous) {
+        var numbers = batch.stream().map(row -> row.key().number()).distinct().toList();
+        var sources = batch.stream().map(row -> row.key().source()).distinct().toList();
+        var existing = new HashMap<Key, PoliceItem>();
+        em.createQuery("select i from PoliceItem i where i.source in :sources and i.managementNo in :numbers", PoliceItem.class)
+                .setParameter("sources", sources)
+                .setParameter("numbers", numbers).getResultList()
+                .forEach(item -> existing.put(FoundItemRow.from(item).key(), item));
+
+        int inserted = previous.inserted(), updated = previous.updated(), unchanged = previous.unchanged();
+        var now = LocalDateTime.now();
+        for (FoundItemRow row : batch) {
+            Key key = row.key();
+            PoliceItem current = existing.get(key);
+            boolean first = seen.add(key);
+            if (current == null) {
+                var item = PoliceItem.create(key.source(), key.number(), key.sequence(), row.details(null), now);
+                existing.put(key, items.save(item));
+                inserted++;
+            } else if (row.equals(FoundItemRow.from(current))) {
+                unchanged++;
+            } else if (!first) {
+                throw new IllegalArgumentException("Conflicting duplicate police item at row "
+                        + (inserted + updated + unchanged + 1));
+            } else {
+                current.updateDetails(row.details(current), now);
+                updated++;
+            }
+        }
+        items.flush();
+        existing.values().forEach(em::detach);
+        return new ImportResult(inserted, updated, unchanged);
+    }
+
+    private static IllegalArgumentException invalidRow(int number) {
+        return new IllegalArgumentException("Invalid police item at row " + number);
+    }
+}
