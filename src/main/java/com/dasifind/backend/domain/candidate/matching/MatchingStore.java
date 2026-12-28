@@ -13,20 +13,23 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 class MatchingStore {
-    private static final int TOP = 5;
+    static final int TOP = 5;
     private final SearchCardRepository cards;
     private final SearchCardAnalysisRepository analyses;
     private final PoliceShortlist shortlist;
     private final PoliceItemRepository items;
     private final CandidateRepository candidates;
+    private final CandidateAlerts alerts;
 
     record Batch(CardMatching.Requested key, String preprocessing, Map<Long, Long> versions,
                  RankingClient.Request request) {}
@@ -62,6 +65,19 @@ class MatchingStore {
 
     @Transactional
     public void apply(Batch batch, RankingClient.Response response) {
+        var changed = applyUpdates(batch, response);
+        finishUpdates(batch.key(), changed);
+    }
+
+    @Transactional
+    public void finishUpdates(CardMatching.Requested key, Set<Long> changed) {
+        if (changed.isEmpty()) return;
+        var card = cards.findByIdForUpdate(key.cardId()).orElse(null);
+        if (key.current(card)) alerts.create(card, changed);
+    }
+
+    @Transactional
+    public Set<Long> applyUpdates(Batch batch, RankingClient.Response response) {
         var request = batch.request();
         if (response == null || !request.search().searchId().equals(response.searchId())
                 || response.modelVersion() == null || response.modelVersion().isBlank()
@@ -79,13 +95,14 @@ class MatchingStore {
         }
 
         var card = cards.findByIdForUpdate(batch.key().cardId()).orElse(null);
-        if (!batch.key().current(card)) return;
+        if (!batch.key().current(card)) return Set.of();
         var ids = batch.versions().keySet();
         var locked = items.findAllByIdInOrderByIdAsc(ids);
         Map<Long, Candidate> previous = candidates.findBySearchCardIdAndPoliceItemIdInOrderByIdAsc(card.getId(), ids)
                 .stream().collect(Collectors.toMap(c -> c.getPoliceItem().getId(), Function.identity()));
         var now = LocalDateTime.now();
-        if (!card.isActiveAt(now)) return;
+        if (!card.isActiveAt(now)) return Set.of();
+        var changed = new HashSet<Long>();
         // Page and exclude at read time so feedback can be undone and the next candidate can move up.
         for (var item : locked) {
             if (item.getVersion() != batch.versions().get(item.getId())) continue;
@@ -94,12 +111,14 @@ class MatchingStore {
             var evidence = score.evidence(card, item);
             var existing = previous.get(item.getId());
             if (existing == null) {
-                candidates.save(Candidate.create(card, item, score.scores(), score.total(), score.coverage(),
+                existing = candidates.save(Candidate.create(card, item, score.scores(), score.total(), score.coverage(),
                         response.modelVersion(), batch.preprocessing(), Assessment.POLICY, evidence, now));
             } else {
                 existing.replaceAssessment(score.scores(), score.total(), score.coverage(),
                         response.modelVersion(), batch.preprocessing(), Assessment.POLICY, evidence, now);
             }
+            changed.add(existing.getId());
         }
+        return changed;
     }
 }

@@ -4,6 +4,8 @@ import com.dasifind.backend.domain.candidate.entity.Candidate;
 import com.dasifind.backend.domain.candidate.model.CandidateFeedback;
 import com.dasifind.backend.domain.candidate.repository.CandidateRepository;
 import com.dasifind.backend.domain.candidate.service.CandidateInteractionService;
+import com.dasifind.backend.domain.notification.entity.Notification;
+import com.dasifind.backend.domain.notification.repository.NotificationRepository;
 import com.dasifind.backend.domain.policeitem.importer.PoliceItemImporter;
 import com.dasifind.backend.domain.policeitem.repository.PoliceItemRepository;
 import com.dasifind.backend.domain.searchcard.analysis.client.AiAnalysisClientResDTO;
@@ -21,6 +23,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.mail.SimpleMailMessage;
+import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -44,11 +48,14 @@ import static org.mockito.Mockito.*;
 
 @SpringBootTest(properties = {
         "app.ai.analysis.base-url=http://127.0.0.1:18091",
+        "spring.mail.username=test@example.org", "spring.mail.password=test-only",
+        "app.mail.from=test@example.org", "app.cors.allowed-origins=https://refind.example.org",
         "spring.datasource.url=jdbc:h2:mem:police_rematching;MODE=MySQL;DB_CLOSE_ON_EXIT=FALSE"
 })
 @ActiveProfiles("test")
 class PoliceRematchingIntegrationTest {
     @Autowired PoliceItemImporter importer;
+    @Autowired NotificationRepository notifications;
     @Autowired MatchingStore store;
     @Autowired PoliceItemRepository items;
     @Autowired UserRepository users;
@@ -58,6 +65,7 @@ class PoliceRematchingIntegrationTest {
     @Autowired CandidateInteractionService interaction;
     @Autowired TransactionTemplate tx;
     @MockitoBean RankingClient client;
+    @MockitoBean JavaMailSender mail;
     @TempDir Path folder;
     private long userId;
 
@@ -66,6 +74,96 @@ class PoliceRematchingIntegrationTest {
         userId = users.saveAndFlush(User.create(java.util.UUID.randomUUID() + "@example.org",
                 "encoded", "테스트", false)).getId();
         when(client.rank(any())).thenAnswer(call -> reply(call.getArgument(0)));
+    }
+
+    @Test
+    void sendsOneDigestForTheFinalFiveEvenIfTheLastBatchIsFull() throws IOException {
+        var active = card("알림용만년필", 1);
+        var user = users.findById(userId).orElseThrow();
+        user.updateProfile(null, true);
+        users.saveAndFlush(user);
+        var rows = IntStream.rangeClosed(1, 60).mapToObj(i -> colored("AL" + i, active.getItemName(), "검정"))
+                .collect(Collectors.joining(","));
+        doAnswer(call -> {
+            RankingClient.Request request = call.getArgument(0);
+            assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isZero();
+            return scored(request, count(active) == 0 ? "0.60" : "0.72");
+        }).when(client).rank(any());
+        importer.importFile(snapshot(rows));
+        await().atMost(8, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isEqualTo(5);
+            verify(mail).send(any(SimpleMailMessage.class));
+        });
+        var top = visible(active).stream().limit(5).toList();
+        assertThat(top).allSatisfy(c -> assertThat(c.getTotalScore()).isEqualByComparingTo("72"));
+        var notices = notifications.findByUserId(userId, PageRequest.of(0, 10));
+        assertThat(notices.getContent()).extracting(Notification::getReferenceId)
+                .containsExactlyInAnyOrderElementsOf(top.stream().map(Candidate::getId).toList());
+        var sent = org.mockito.ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(mail).send(sent.capture());
+        assertThat(sent.getValue().getTo()).containsExactly(user.getEmail());
+        for (var c : top) {
+            assertThat(sent.getValue().getText()).contains("https://refind.example.org/candidates/" + c.getId());
+        }
+        verify(client, times(2)).rank(any());
+    }
+
+    @Test
+    void recoversAnEarlierHighRankingBatchAfterTheNextBatchFailsTwice() throws IOException {
+        var active = card("재시도열쇠고리", 1);
+        var file = snapshot(IntStream.rangeClosed(1, 31)
+                .mapToObj(i -> colored("LATE" + i, active.getItemName(), "검정"))
+                .collect(Collectors.joining(",")));
+        doAnswer(call -> scored(call.getArgument(0), "0.92"))
+                .doThrow(new ResourceAccessException("timeout"))
+                .doThrow(new ResourceAccessException("timeout"))
+                .doAnswer(call -> scored(call.getArgument(0), "0.64"))
+                .when(client).rank(any());
+        importer.importFile(file);
+        verify(client, timeout(5000).times(3)).rank(any());
+        assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isZero();
+        assertThat(importer.importFile(file).unchanged()).isEqualTo(31);
+        await().atMost(6, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertThat(count(active)).isEqualTo(31);
+            assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isEqualTo(5);
+        });
+        verify(client, times(4)).rank(any());
+    }
+
+    @Test
+    void blocksWeakOrConflictingEvidenceAndNeverRealertsAfterFeedbackIsCleared() throws IOException {
+        var active = card("알림검증우산", 1);
+        var name = active.getItemName();
+        doAnswer(call -> scored(call.getArgument(0), "0.98")).when(client).rank(any());
+        var old = colored("OLD1", name, "검정").replace("}", ",\"found_date\":\"2000-01-01\"}");
+        importer.importFile(snapshot(colored("LOW1", name, "미상") + "," + old));
+        await().atMost(6, TimeUnit.SECONDS).untilAsserted(() -> assertThat(count(active)).isEqualTo(2));
+        var weak = visible(active).stream().filter(c -> c.getPoliceItem().getFoundDate() == null)
+                .findFirst().orElseThrow();
+        interaction.feedback(userId, weak.getId(), CandidateFeedback.NOT_MINE);
+        interaction.clearFeedback(userId, weak.getId());
+        importer.importFile(snapshot(colored("LOW1", name, "검정") + "," + colored("GOOD1", name, "검정")));
+        await().atMost(6, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertThat(count(active)).isEqualTo(3);
+            assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isOne();
+        });
+        var good = visible(active).stream().filter(c -> c.getPoliceItem().getManagementNo().equals("GOOD1"))
+                .findFirst().orElseThrow();
+        assertThat(notifications.findByUserId(userId, PageRequest.of(0, 10)).getContent())
+                .extracting(Notification::getReferenceId).containsExactly(good.getId());
+        verifyNoInteractions(mail);
+    }
+
+    private String colored(String number, String title, String color) {
+        return row(number, title).replace("}", ",\"color\":\"" + color + "\"}");
+    }
+
+    private RankingClient.Response scored(RankingClient.Request request, String decimal) {
+        var score = new BigDecimal(decimal);
+        var scores = new RankingClient.Scores(null, score, null, score, null, null);
+        var rows = request.candidates().stream().map(item -> new RankingClient.Ranked(item.itemId(), score, scores))
+                .toList();
+        return new RankingClient.Response(request.search().searchId(), "test", rows);
     }
 
     @Test

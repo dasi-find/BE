@@ -2,6 +2,8 @@ package com.dasifind.backend.domain.searchcard.analysis;
 
 import com.dasifind.backend.domain.candidate.dto.response.CandidateDetailResDTO;
 import com.dasifind.backend.domain.candidate.dto.response.CandidateListResDTO;
+import com.dasifind.backend.domain.notification.dto.response.NotificationListResDTO;
+import com.dasifind.backend.domain.notification.model.NotificationType;
 import com.dasifind.backend.domain.policeitem.entity.PoliceItem;
 import com.dasifind.backend.domain.policeitem.importer.PoliceItemImporter;
 import com.dasifind.backend.domain.policeitem.model.PoliceItemDetails;
@@ -133,6 +135,7 @@ class LocalAiIntegrationTest {
         assertThat(detail.scores().locationScore()).isNull();
         assertThat(detail.scores().textScore()).isPositive();
         assertThat(detail.reasons()).contains("대표 색상이 일치해요.");
+        assertSingleNotice(first.candidateId());
     }
 
     @Test
@@ -148,6 +151,7 @@ class LocalAiIntegrationTest {
                 () -> result(get("/api/v1/search-cards/{id}/candidates", card.getId()), CandidateListResDTO.class),
                 list -> list.totalElements() == 1).content().getFirst();
         assertThat(candidate.itemName()).isEqualTo("남색 지갑");
+        await().atMost(java.time.Duration.ofSeconds(5)).untilAsserted(() -> assertSingleNotice(candidate.candidateId()));
         importer.importFile(Files.writeString(path, snapshot.replace("남색 지갑", "남색 카드지갑")));
         await().atMost(java.time.Duration.ofSeconds(65)).untilAsserted(() -> {
             var list = result(get("/api/v1/search-cards/{id}/candidates", card.getId()), CandidateListResDTO.class);
@@ -161,6 +165,16 @@ class LocalAiIntegrationTest {
         assertThat(detail.policeItem().policeManagementNo()).isEqualTo("TEST-LATE");
         assertThat(detail.scores().textScore()).isPositive();
         assertThat(detail.reasons()).contains("물품명이 같아요.");
+        assertSingleNotice(candidate.candidateId());
+    }
+
+    private void assertSingleNotice(Long id) throws Exception {
+        var list = result(get("/api/v1/notifications"), NotificationListResDTO.class);
+        assertThat(list.content()).singleElement().satisfies(row -> {
+            assertThat(row.type()).isEqualTo(NotificationType.NEW_CANDIDATE);
+            assertThat(row.referenceId()).isEqualTo(id);
+            assertThat(row.isRead()).isFalse();
+        });
     }
 
     private PoliceItem item(String number, String name, String category, String color, String description) {

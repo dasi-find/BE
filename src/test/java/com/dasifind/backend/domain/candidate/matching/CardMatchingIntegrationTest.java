@@ -4,6 +4,7 @@ import com.dasifind.backend.domain.candidate.model.CandidateFeedback;
 import com.dasifind.backend.domain.candidate.repository.CandidateRepository;
 import com.dasifind.backend.domain.candidate.service.CandidateInteractionService;
 import com.dasifind.backend.domain.candidate.service.CandidateQueryService;
+import com.dasifind.backend.domain.notification.repository.NotificationRepository;
 import com.dasifind.backend.domain.policeitem.entity.PoliceItem;
 import com.dasifind.backend.domain.policeitem.model.PoliceItemDetails;
 import com.dasifind.backend.domain.policeitem.model.PoliceItemSource;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.annotation.Transactional;
@@ -62,6 +64,7 @@ class CardMatchingIntegrationTest {
     @Autowired CandidateRepository candidates;
     @Autowired CandidateQueryService query;
     @Autowired CandidateInteractionService feedback;
+    @Autowired NotificationRepository notifications;
     @Autowired MatchingStore store;
     @MockitoBean RankingClient client;
     private Long owner;
@@ -82,12 +85,20 @@ class CardMatchingIntegrationTest {
         var key = register("ETC", "테스트헤드셋");
         await().atMost(6, TimeUnit.SECONDS).untilAsserted(() ->
                 assertThat(candidates.findBySearchCardIdAndPoliceItemId(key.cardId(), item.getId())).isPresent());
+        var notice = notifications.findByUserId(owner, Pageable.unpaged())
+                .getContent().getFirst();
+        assertThat(notice.getReferenceId()).isEqualTo(
+                candidates.findBySearchCardIdAndPoliceItemId(key.cardId(), item.getId()).orElseThrow().getId());
+        assertThat(notice.getMessage()).contains("테스트헤드셋", "적합도", "근거 충족도", "50%", "타지역 보관소",
+                "대표 색상이 일치해요.", "물품명이 같아요.").doesNotContain("확률");
+        assertThat(notifications.countByUserIdAndReadAtIsNull(owner)).isOne();
         verify(client, times(2)).rank(any());
         var changed = update.update(owner, key.cardId(), edit(analysis(), "테스트헤드셋"));
         assertThat(changed.rematchScheduled()).isTrue();
         await().atMost(6, TimeUnit.SECONDS).untilAsserted(() ->
                 assertThat(query.list(owner, key.cardId(), null, false, 0, 5).totalElements()).isOne());
         verify(client, times(3)).rank(any());
+        assertThat(notifications.countByUserIdAndReadAtIsNull(owner)).isOne();
     }
 
     @Test
@@ -105,6 +116,7 @@ class CardMatchingIntegrationTest {
         var firstPage = query.list(owner, key.cardId(), null, false, 0, 5);
         assertThat(firstPage.totalElements()).isEqualTo(6);
         assertThat(firstPage.content()).hasSize(5);
+        assertThat(notifications.countByUserIdAndReadAtIsNull(owner)).isEqualTo(4);
         var top = firstPage.content().getFirst();
         assertThat(top.totalScore()).isEqualByComparingTo("82.1234");
         assertThat(top.evidenceCoverage()).isEqualByComparingTo("0.5");
@@ -118,6 +130,7 @@ class CardMatchingIntegrationTest {
         assertThat(query.list(owner, key.cardId(), null, false, 0, 5).content()).isEmpty();
         var updated = store.prepare(new CardMatching.Requested(key.cardId(), next));
         store.apply(updated, reply(updated.request()));
+        assertThat(notifications.countByUserIdAndReadAtIsNull(owner)).isEqualTo(5);
         var shown = query.list(owner, key.cardId(), null, false, 0, 5);
         assertThat(shown.content()).hasSize(5).noneMatch(row -> row.candidateId().equals(top.candidateId()));
         assertThat(shown.content().getFirst().rank()).isOne();
@@ -146,6 +159,7 @@ class CardMatchingIntegrationTest {
         card.close(SearchCardStatus.CLOSED, SearchCardCloseReason.SEARCH_STOPPED, LocalDateTime.now());
         store.apply(fresh, reply(fresh.request()));
         assertThat(store.prepare(key)).isNull();
+        assertThat(notifications.countByUserIdAndReadAtIsNull(owner)).isZero();
         assertThat(candidates.findBySearchCardIdAndPoliceItemId(key.cardId(), item.getId())).isEmpty();
     }
 
