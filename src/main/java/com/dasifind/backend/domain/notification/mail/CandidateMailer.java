@@ -11,6 +11,8 @@ import org.springframework.mail.MailSendException;
 import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.net.ConnectException;
@@ -21,20 +23,24 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+import static com.dasifind.backend.domain.notification.mail.CandidateMailTask.Status.*;
+
 @Component
 class CandidateMailer {
     private static final Logger log = LoggerFactory.getLogger(CandidateMailer.class);
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
-            new ArrayBlockingQueue<>(128), Thread.ofPlatform().name("candidate-mail-", 1).factory());
+            new ArrayBlockingQueue<>(1), Thread.ofPlatform().name("candidate-mail-", 1).factory());
+    private final CandidateMailOutbox outbox;
     private final CandidateMailReader reader;
     private final JavaMailSender sender;
     private final String from;
     private final String origin;
 
-    CandidateMailer(CandidateMailReader reader, JavaMailSender sender, CorsProperties cors,
+    CandidateMailer(CandidateMailOutbox outbox, CandidateMailReader reader, JavaMailSender sender, CorsProperties cors,
                     @Value("${app.mail.from}") String from,
                     @Value("${spring.mail.username:}") String username,
                     @Value("${spring.mail.password:}") String password) {
+        this.outbox = outbox;
         this.reader = reader;
         this.sender = sender;
         this.from = from;
@@ -42,20 +48,58 @@ class CandidateMailer {
                 ? null : frontend(cors.allowedOrigins());
     }
 
+    @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+    public void persist(CandidateMailRequested request) {
+        if (origin != null && !request.entries().isEmpty()) outbox.enqueue(request);
+    }
+
     @TransactionalEventListener
     public void afterCommit(CandidateMailRequested request) {
-        if (origin == null || request.entries().isEmpty()) return;
+        if (origin != null && !request.entries().isEmpty()) wake();
+    }
+
+    @Scheduled(initialDelay = 10000, fixedDelay = 60000)
+    public void recover() {
+        if (origin == null) return;
+        outbox.flagInterruptedSends();
+        wake();
+    }
+
+    private void wake() {
         try {
-            worker.execute(() -> deliver(request, true));
-        } catch (RejectedExecutionException full) {
-            log.warn("Candidate mail queue unavailable, in-app notifications retained");
+            // Signals can be coalesced. Only the database holds the work.
+            worker.execute(this::drain);
+        } catch (RejectedExecutionException busy) {
+            if (worker.isShutdown()) log.info("Pending candidate mail retained for next startup");
         }
     }
 
-    void deliver(CandidateMailRequested request, boolean retry) {
+    void drain() {
+        if (origin == null) return;
         try {
-            var digest = reader.read(request, origin);
-            if (digest == null || !validAddress(digest.email())) return;
+            var pending = outbox.pending();
+            boolean failed = false;
+            for (Long id : pending) {
+                if (Thread.currentThread().isInterrupted()) return;
+                try {
+                    var dispatch = outbox.claim(id, origin);
+                    if (dispatch == null) continue;
+                    outbox.complete(id, deliver(dispatch, true));
+                } catch (RuntimeException failure) {
+                    failed = true;
+                    log.warn("Candidate mail task {} interrupted ({})", id, failure.getClass().getSimpleName());
+                }
+            }
+            if (!failed && pending.size() == CandidateMailOutbox.BATCH_SIZE) wake();
+        } catch (RuntimeException failure) {
+            log.warn("Candidate mail worker interrupted ({})", failure.getClass().getSimpleName());
+        }
+    }
+
+    private CandidateMailTask.Status deliver(CandidateMailOutbox.Dispatch dispatch, boolean retry) {
+        try {
+            var digest = dispatch.digest();
+            if (digest == null || !validAddress(digest.email())) return SKIPPED;
             var message = new SimpleMailMessage();
             message.setFrom(from);
             message.setTo(digest.email());
@@ -64,14 +108,17 @@ class CandidateMailer {
                     + "적합도는 유사성을 나타내는 참고 점수입니다. 근거 충족도는 비교할 수 있었던 항목의 비율입니다.\n"
                     + "같은 물건인지와 소유권은 보관 경찰관서 등 보관기관에서 최종 확인해 주세요.");
             sender.send(message);
+            return SENT;
         } catch (RuntimeException failure) {
             // An ambiguous timeout may mean SMTP already accepted the message.
-            if (retry && failure instanceof MailSendException mail && mail.getFailedMessages().isEmpty()
-                    && mail.contains(ConnectException.class)) {
-                deliver(request, false);
-                return;
+            if (failure instanceof MailSendException mail && mail.contains(ConnectException.class)
+                    && mail.getFailedMessages().values().stream().allMatch(error -> error == mail.getCause())) {
+                if (!retry) return FAILED;
+                var current = reader.read(dispatch.request(), origin);
+                return deliver(new CandidateMailOutbox.Dispatch(dispatch.request(), current), false);
             }
             log.warn("Candidate email unavailable ({})", failure.getClass().getSimpleName());
+            return UNCERTAIN;
         }
     }
 

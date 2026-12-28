@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.time.LocalDateTime;
 import java.util.List;
@@ -20,15 +21,18 @@ public class SearchCardImageCleanupService {
     private final SearchCardImageRepository searchCardImageRepository;
     private final ImageStorage imageStorage;
     private final SearchCardImageProperties properties;
+    private final TransactionOperations transactions;
 
     public SearchCardImageCleanupService(
             SearchCardImageRepository searchCardImageRepository,
             ImageStorage imageStorage,
-            SearchCardImageProperties properties
+            SearchCardImageProperties properties,
+            TransactionOperations transactions
     ) {
         this.searchCardImageRepository = searchCardImageRepository;
         this.imageStorage = imageStorage;
         this.properties = properties;
+        this.transactions = transactions;
     }
 
     @Scheduled(
@@ -41,16 +45,21 @@ public class SearchCardImageCleanupService {
                 .findTop100BySearchCardIdIsNullAndCreatedAtBeforeOrderByIdAsc(cutoff);
 
         for (SearchCardImage image : expiredImages) {
-            deleteOrKeepForRetry(image);
+            deleteOrKeepForRetry(image.getId(), cutoff);
         }
     }
 
-    private void deleteOrKeepForRetry(SearchCardImage image) {
+    private void deleteOrKeepForRetry(Long imageId, LocalDateTime cutoff) {
         try {
-            imageStorage.delete(image.getStorageKey());
-            searchCardImageRepository.delete(image);
+            // A card may have claimed this image since the batch was read.
+            transactions.executeWithoutResult(status -> searchCardImageRepository
+                    .findByIdAndSearchCardIdIsNullAndCreatedAtBefore(imageId, cutoff)
+                    .ifPresent(image -> {
+                        imageStorage.delete(image.getStorageKey());
+                        searchCardImageRepository.delete(image);
+                    }));
         } catch (RuntimeException exception) {
-            log.error("Failed to clean up orphan search card image id={}", image.getId(), exception);
+            log.error("Failed to clean up orphan search card image id={}", imageId, exception);
         }
     }
 }

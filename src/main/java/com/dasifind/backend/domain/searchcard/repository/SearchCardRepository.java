@@ -34,6 +34,25 @@ public interface SearchCardRepository extends JpaRepository<SearchCard, Long> {
             """)
     List<Long> findActiveIdsAfter(@Param("afterId") long afterId, @Param("now") LocalDateTime now, Pageable page);
 
+    @Query("""
+            select c.id from SearchCard c
+            where c.id > :afterId and c.status = com.dasifind.backend.domain.searchcard.model.SearchCardStatus.ACTIVE
+              and c.searchExpiresAt < :until
+              and (c.searchExpiresAt < :now or not exists (
+                select n.id from Notification n where n.searchCard.id = c.id
+                and n.type = com.dasifind.backend.domain.notification.model.NotificationType.SEARCH_EXPIRING))
+            order by c.id
+            """)
+    List<Long> findExpirationTargets(long afterId, LocalDateTime now, LocalDateTime until, Pageable page);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select c from SearchCard c where c.id in :ids
+            and c.status = com.dasifind.backend.domain.searchcard.model.SearchCardStatus.ACTIVE
+            order by c.id
+            """)
+    List<SearchCard> lockActiveCards(List<Long> ids);
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
             update SearchCard card
@@ -42,9 +61,9 @@ public interface SearchCardRepository extends JpaRepository<SearchCard, Long> {
                 card.closeReason = null,
                 card.updatedAt = :now
             where card.status = com.dasifind.backend.domain.searchcard.model.SearchCardStatus.ACTIVE
-                and card.searchExpiresAt < :now
+                and card.searchExpiresAt < :now and card.id in :ids
             """)
-    int expireDueCards(@Param("now") LocalDateTime now);
+    int expireDueCards(@Param("now") LocalDateTime now, @Param("ids") List<Long> ids);
 
     boolean existsByAnalysisId(Long analysisId);
 

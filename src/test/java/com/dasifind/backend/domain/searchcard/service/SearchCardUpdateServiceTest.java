@@ -9,6 +9,8 @@ import com.dasifind.backend.domain.searchcard.dto.request.SearchCardUpdateReqDTO
 import com.dasifind.backend.domain.searchcard.dto.response.SearchCardUpdateResDTO;
 import com.dasifind.backend.domain.searchcard.entity.LostLocation;
 import com.dasifind.backend.domain.searchcard.entity.SearchCard;
+import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageDeletionTaskRepository;
+import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageRepository;
 import com.dasifind.backend.domain.searchcard.model.SearchCardStatus;
 import com.dasifind.backend.domain.searchcard.repository.LostLocationRepository;
 import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
@@ -53,6 +55,12 @@ class SearchCardUpdateServiceTest {
     @Mock
     private CardMatching matching;
 
+    @Mock
+    private SearchCardImageRepository images;
+
+    @Mock
+    private SearchCardImageDeletionTaskRepository deletions;
+
     private SearchCardUpdateService service;
 
     @BeforeEach
@@ -62,7 +70,9 @@ class SearchCardUpdateServiceTest {
                 lostLocationRepository,
                 searchCardAnalysisRepository,
                 userRepository,
-                matching
+                matching,
+                images,
+                deletions
         );
     }
 
@@ -167,7 +177,8 @@ class SearchCardUpdateServiceTest {
                 LocalDate.of(2026, 8, 17),
                 LocalTime.of(22, 0),
                 LocalTime.of(21, 0),
-                locationRequest()
+                locationRequest(),
+                null
         );
         when(userRepository.existsById(7L)).thenReturn(true);
 
@@ -192,7 +203,8 @@ class SearchCardUpdateServiceTest {
                 LocalDate.of(2026, 8, 17),
                 null,
                 null,
-                locationRequest()
+                locationRequest(),
+                null
         );
         when(userRepository.existsById(7L)).thenReturn(true);
 
@@ -220,7 +232,8 @@ class SearchCardUpdateServiceTest {
                 LocalDate.of(2026, 8, 17),
                 LocalTime.of(18, 0),
                 LocalTime.of(21, 0),
-                locationRequest()
+                locationRequest(),
+                null
         );
     }
 

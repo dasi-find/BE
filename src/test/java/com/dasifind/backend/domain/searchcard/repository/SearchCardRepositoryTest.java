@@ -51,10 +51,11 @@ class SearchCardRepositoryTest {
         found.close(SearchCardStatus.FOUND, SearchCardCloseReason.FOUND_OTHER_WAY, manuallyClosedAt);
         closed.close(SearchCardStatus.CLOSED, SearchCardCloseReason.SEARCH_STOPPED, manuallyClosedAt);
         LocalDateTime boundary = due.getSearchExpiresAt();
+        var ids = java.util.List.of(due.getId(), future.getId(), found.getId(), closed.getId());
 
-        assertThat(searchCardRepository.expireDueCards(boundary)).isZero();
+        assertThat(searchCardRepository.expireDueCards(boundary, ids)).isZero();
         LocalDateTime now = boundary.plusSeconds(1);
-        assertThat(searchCardRepository.expireDueCards(now)).isEqualTo(1);
+        assertThat(searchCardRepository.expireDueCards(now, ids)).isEqualTo(1);
 
         SearchCard expired = searchCardRepository.findById(due.getId()).orElseThrow();
         assertThat(expired.getStatus()).isEqualTo(SearchCardStatus.EXPIRED);
@@ -74,7 +75,7 @@ class SearchCardRepositoryTest {
         assertThat(preservedClosed.getCloseReason()).isEqualTo(SearchCardCloseReason.SEARCH_STOPPED);
         assertThat(preservedClosed.getClosedAt()).isEqualTo(manuallyClosedAt);
 
-        assertThat(searchCardRepository.expireDueCards(now.plusSeconds(1))).isZero();
+        assertThat(searchCardRepository.expireDueCards(now.plusSeconds(1), ids)).isZero();
         assertThat(searchCardRepository.findById(due.getId()).orElseThrow().getUpdatedAt()).isEqualTo(now);
     }
 

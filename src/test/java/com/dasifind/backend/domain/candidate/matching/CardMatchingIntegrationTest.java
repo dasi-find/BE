@@ -216,7 +216,7 @@ class CardMatchingIntegrationTest {
 
     private SearchCardUpdateReqDTO edit(Long analysis, String name) {
         return new SearchCardUpdateReqDTO(analysis, "WALLET", name, List.of("남색"), null,
-                "인조가죽", "은색 로고 수정", DATE, null, null, LOCATION);
+                "인조가죽", "은색 로고 수정", DATE, null, null, LOCATION, null);
     }
 
     private PoliceItem seed(String id, String name, String category) {

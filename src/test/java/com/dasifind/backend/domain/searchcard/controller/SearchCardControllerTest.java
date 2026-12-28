@@ -20,6 +20,8 @@ import com.dasifind.backend.domain.searchcard.service.SearchCardUpdateService;
 import com.dasifind.backend.global.error.BusinessException;
 import com.dasifind.backend.global.error.ErrorCode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -234,6 +236,19 @@ class SearchCardControllerTest {
                         .content(request))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON4004"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"[501,502,503,504,505,506]", "[0]", "[-1]", "[null]"})
+    void 수정_사진은_양수_ID_최대_다섯_개까지_허용한다(String ids) throws Exception {
+        String request = validUpdateRequest().replace("\"analysisId\": 902,",
+                "\"analysisId\": 902, \"imageIds\": " + ids + ",");
+
+        mockMvc.perform(patch("/api/v1/search-cards/12")
+                        .with(jwt().jwt(jwt -> jwt.subject("7").claim("tokenType", "access")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

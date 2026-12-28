@@ -8,6 +8,10 @@ import com.dasifind.backend.domain.searchcard.dto.request.SearchCardUpdateReqDTO
 import com.dasifind.backend.domain.searchcard.dto.response.SearchCardUpdateResDTO;
 import com.dasifind.backend.domain.searchcard.entity.LostLocation;
 import com.dasifind.backend.domain.searchcard.entity.SearchCard;
+import com.dasifind.backend.domain.searchcard.image.entity.SearchCardImage;
+import com.dasifind.backend.domain.searchcard.image.entity.SearchCardImageDeletionTask;
+import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageDeletionTaskRepository;
+import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageRepository;
 import com.dasifind.backend.domain.searchcard.repository.LostLocationRepository;
 import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
 import com.dasifind.backend.domain.user.repository.UserRepository;
@@ -28,19 +32,25 @@ public class SearchCardUpdateService {
     private final SearchCardAnalysisRepository searchCardAnalysisRepository;
     private final UserRepository userRepository;
     private final CardMatching matching;
+    private final SearchCardImageRepository images;
+    private final SearchCardImageDeletionTaskRepository deletions;
 
     public SearchCardUpdateService(
             SearchCardRepository searchCardRepository,
             LostLocationRepository lostLocationRepository,
             SearchCardAnalysisRepository searchCardAnalysisRepository,
             UserRepository userRepository,
-            CardMatching matching
+            CardMatching matching,
+            SearchCardImageRepository images,
+            SearchCardImageDeletionTaskRepository deletions
     ) {
         this.searchCardRepository = searchCardRepository;
         this.lostLocationRepository = lostLocationRepository;
         this.searchCardAnalysisRepository = searchCardAnalysisRepository;
         this.userRepository = userRepository;
         this.matching = matching;
+        this.images = images;
+        this.deletions = deletions;
     }
 
     @Transactional
@@ -61,6 +71,9 @@ public class SearchCardUpdateService {
 
         LostLocation lostLocation = lostLocationRepository.findBySearchCardId(searchCardId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        if (request.imageIds() != null) {
+            replaceImages(userId, searchCardId, request.imageIds());
+        }
         Long previousAnalysisId = searchCard.getAnalysisId();
         updateSearchCard(searchCard, request, now);
         updateLostLocation(lostLocation, request.lostLocation(), now);
@@ -69,6 +82,35 @@ public class SearchCardUpdateService {
 
         boolean scheduled = matching.request(searchCard);
         return SearchCardUpdateResDTO.from(searchCard, scheduled);
+    }
+
+    // The card is already locked. An explicit empty selection removes all its images.
+    private void replaceImages(Long userId, Long cardId, List<Long> ids) {
+        if (new HashSet<>(ids).size() != ids.size()) {
+            throw new BusinessException(ErrorCode.INVALID_REQUEST);
+        }
+        List<SearchCardImage> selected = ids.isEmpty() ? List.of() : images.findAllByIdInOrderByIdAsc(ids);
+        if (selected.size() != ids.size()) {
+            throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+        }
+        if (selected.stream().anyMatch(image -> !userId.equals(image.getUserId()))) {
+            throw new BusinessException(ErrorCode.FORBIDDEN);
+        }
+        if (selected.stream().anyMatch(image ->
+                image.getSearchCardId() != null && !cardId.equals(image.getSearchCardId()))) {
+            throw new BusinessException(ErrorCode.DUPLICATE_REQUEST);
+        }
+
+        List<SearchCardImage> removed = images.findForUpdateBySearchCardIdOrderByIdAsc(cardId).stream()
+                .filter(image -> !ids.contains(image.getId()))
+                .toList();
+        selected.stream()
+                .filter(image -> image.getSearchCardId() == null)
+                .forEach(image -> image.attachTo(cardId));
+        deletions.saveAll(removed.stream()
+                .map(image -> SearchCardImageDeletionTask.create(image.getStorageKey()))
+                .toList());
+        images.deleteAll(removed);
     }
 
     private void validateUser(Long userId) {
