@@ -8,8 +8,12 @@ import jakarta.persistence.LockModeType;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.List;
+import java.util.Optional;
 
 public interface SearchCardImageRepository extends JpaRepository<SearchCardImage, Long> {
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<SearchCardImage> findByIdAndSearchCardIdIsNullAndCreatedAtBefore(Long id, LocalDateTime cutoff);
 
     List<SearchCardImage> findTop100BySearchCardIdIsNullAndCreatedAtBeforeOrderByIdAsc(
             LocalDateTime createdAt
@@ -17,6 +21,9 @@ public interface SearchCardImageRepository extends JpaRepository<SearchCardImage
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<SearchCardImage> findAllByIdInOrderByIdAsc(Collection<Long> ids);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<SearchCardImage> findForUpdateBySearchCardIdOrderByIdAsc(Long searchCardId);
 
     List<SearchCardImage> findAllBySearchCardIdOrderByIdAsc(Long searchCardId);
 }

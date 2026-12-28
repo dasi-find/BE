@@ -22,6 +22,7 @@ public record SearchCardUpdateReqDTO(
         @NotNull @PastOrPresent LocalDate lostDate,
         LocalTime lostStartTime,
         LocalTime lostEndTime,
-        @NotNull @Valid SearchCardLostLocationReqDTO lostLocation
+        @NotNull @Valid SearchCardLostLocationReqDTO lostLocation,
+        @Size(max = 5) List<@NotNull @Positive Long> imageIds
 ) {
 }

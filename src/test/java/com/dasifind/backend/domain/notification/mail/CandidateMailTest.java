@@ -17,8 +17,6 @@ import com.dasifind.backend.domain.searchcard.analysis.repository.SearchCardAnal
 import com.dasifind.backend.domain.searchcard.entity.SearchCard;
 import com.dasifind.backend.domain.searchcard.model.SearchCardCloseReason;
 import com.dasifind.backend.domain.searchcard.model.SearchCardStatus;
-import com.dasifind.backend.domain.searchcard.model.SearchCardCloseReason;
-import com.dasifind.backend.domain.searchcard.model.SearchCardStatus;
 import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
 import com.dasifind.backend.domain.user.entity.User;
 import com.dasifind.backend.domain.user.repository.UserRepository;
@@ -36,6 +34,18 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.dasifind.backend.global.config.CorsProperties;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
+import jakarta.mail.Session;
+import jakarta.mail.internet.MimeMessage;
+import java.io.ByteArrayInputStream;
+import java.io.PrintWriter;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.util.Properties;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.math.BigDecimal;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
@@ -57,6 +67,9 @@ class CandidateMailTest {
     @MockitoBean JavaMailSender smtp;
     @Autowired ApplicationEventPublisher events;
     @Autowired CandidateMailer mailer;
+    @Autowired CandidateMailReader reader;
+    @Autowired CandidateMailOutbox outbox;
+    @Autowired CandidateMailTaskRepository tasks;
     @Autowired TransactionTemplate tx;
     @Autowired UserRepository users;
     @Autowired SearchCardAnalysisRepository analyses;
@@ -126,13 +139,14 @@ class CandidateMailTest {
     void 연결_거부만_한번_재시도하고_응답_시간초과는_중복_발송하지_않는다() {
         var first = request(candidate(90));
         var second = request(candidate(91));
-        doThrow(new MailSendException("refused", new ConnectException()))
+        var refused = new ConnectException();
+        doThrow(new MailSendException("refused", refused, java.util.Map.of(new SimpleMailMessage(), refused)))
                 .doNothing()
                 .doThrow(new MailSendException("unknown", new SocketTimeoutException()))
                 .when(smtp).send(any(SimpleMailMessage.class));
-        mailer.deliver(first, true);
+        sendPending(first);
         verify(smtp, times(2)).send(any(SimpleMailMessage.class));
-        mailer.deliver(second, true);
+        sendPending(second);
         verify(smtp, times(3)).send(any(SimpleMailMessage.class));
     }
 
@@ -143,14 +157,120 @@ class CandidateMailTest {
             tx.executeWithoutResult(status -> users.findById(owner.getId()).orElseThrow().updateProfile(null, false));
             throw new MailSendException("refused", new ConnectException());
         }).when(smtp).send(any(SimpleMailMessage.class));
-        mailer.deliver(request, true);
+        sendPending(request);
         tx.executeWithoutResult(status -> {
             users.findById(owner.getId()).orElseThrow().updateProfile(null, true);
             cards.findById(card.getId()).orElseThrow().close(SearchCardStatus.CLOSED,
                     SearchCardCloseReason.SEARCH_STOPPED, LocalDateTime.now());
         });
-        mailer.deliver(request, true);
+        sendPending(request(candidate(90)));
         verify(smtp).send(any(SimpleMailMessage.class));
+    }
+
+    @Test
+    void 재시작_전_남긴_대기메일은_한번만_복구하고_롤백한_작업은_버린다() {
+        var pending = request(candidate(92));
+        var rolledBack = request(candidate(93));
+        tx.executeWithoutResult(status -> {
+            events.publishEvent(rolledBack);
+            status.setRollbackOnly();
+        });
+        // No after-commit signal, as when a process stopped with only its database intact.
+        Long id = tx.execute(status -> outbox.enqueue(pending));
+        assertThat(tasks.findById(id).orElseThrow().getStatus()).isEqualTo(CandidateMailTask.Status.PENDING);
+        mailer.drain();
+        mailer.drain();
+        var sent = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(smtp).send(sent.capture());
+        assertThat(sent.getValue().getText()).contains("92점").doesNotContain("93점");
+        assertThat(tasks.findById(id).orElseThrow().getStatus()).isEqualTo(CandidateMailTask.Status.SENT);
+    }
+
+    @Test
+    void 대기중_수신을_취소하면_복구할_때_발송하지_않는다() {
+        var pending = request(candidate(92));
+        Long id = tx.execute(status -> outbox.enqueue(pending));
+        tx.executeWithoutResult(status -> users.findById(owner.getId()).orElseThrow().updateProfile(null, false));
+        mailer.drain();
+        verifyNoInteractions(smtp);
+        assertThat(tasks.findById(id).orElseThrow().getStatus()).isEqualTo(CandidateMailTask.Status.SKIPPED);
+    }
+
+    @Test
+    void 발송_중_프로세스가_중단되거나_수신이_불분명한_경우에는_다시_보내지_않는다() {
+        var pending = request(candidate(92));
+        Long sending = tx.execute(status -> outbox.enqueue(pending));
+        assertThat(outbox.claim(sending, "https://app.example.org")).isNotNull();
+        assertThat(outbox.claim(sending, "https://app.example.org")).isNull();
+        var timeout = request(candidate(91));
+        Long id = tx.execute(status -> outbox.enqueue(timeout));
+        doThrow(new MailSendException("unknown", new SocketTimeoutException()))
+                .when(smtp).send(any(SimpleMailMessage.class));
+        mailer.drain();
+        mailer.drain();
+        verify(smtp).send(any(SimpleMailMessage.class));
+        assertThat(tasks.findById(id).orElseThrow().getStatus()).isEqualTo(CandidateMailTask.Status.UNCERTAIN);
+    }
+
+    @Test
+    void 대기_작업이_로컬_SMTP까지_한_번만_전달된다() throws Exception {
+        var first = candidate(92);
+        try (var server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+             var executor = Executors.newSingleThreadExecutor()) {
+            server.setSoTimeout(4000);
+            var captured = executor.submit(() -> receiveMail(server));
+            var transport = new JavaMailSenderImpl();
+            transport.setHost("127.0.0.1");
+            transport.setPort(server.getLocalPort());
+            transport.setDefaultEncoding("UTF-8");
+            transport.getJavaMailProperties().setProperty("mail.smtp.timeout", "4000");
+            var restarted = new CandidateMailer(outbox, reader, transport,
+                    new CorsProperties(List.of("https://app.example.org")), "refind@example.org", "local", "local");
+            try {
+                Long id = tx.execute(status -> outbox.enqueue(request(first)));
+                restarted.drain();
+                restarted.drain();
+                var received = captured.get(5, TimeUnit.SECONDS);
+                assertThat(received.getSubject()).contains("Refind", "유사한 후보");
+                assertThat(received.getAllRecipients()[0].toString()).isEqualTo(owner.getEmail());
+                assertThat(received.getContent().toString()).contains("92점", "소유권",
+                        "https://app.example.org/candidates/" + first.candidateId());
+                assertThat(tasks.findById(id).orElseThrow().getStatus()).isEqualTo(CandidateMailTask.Status.SENT);
+            } finally {
+                restarted.close();
+            }
+        }
+    }
+
+    // Accept exactly one message on an ephemeral loopback port. No upstream or real recipients.
+    private static MimeMessage receiveMail(ServerSocket server) throws Exception {
+        try (var socket = server.accept()) {
+            socket.setSoTimeout(4000);
+            var input = new java.io.BufferedReader(new java.io.InputStreamReader(
+                    socket.getInputStream(), StandardCharsets.ISO_8859_1));
+            var output = new PrintWriter(socket.getOutputStream(), true, StandardCharsets.US_ASCII);
+            output.print("220 local ready\r\n");
+            output.flush();
+            var body = new StringBuilder();
+            for (String command; (command = input.readLine()) != null;) {
+                if ("QUIT".equals(command)) {
+                    output.print("221 bye\r\n");
+                    output.flush();
+                    break;
+                }
+                if ("DATA".equals(command)) {
+                    output.print("354 send message\r\n");
+                    output.flush();
+                    for (String line; (line = input.readLine()) != null && !line.equals(".");) {
+                        body.append(line).append("\r\n");
+                    }
+                }
+                output.print("250 OK\r\n");
+                output.flush();
+            }
+            return new MimeMessage(Session.getInstance(new Properties()),
+                    new ByteArrayInputStream(body.toString().getBytes(StandardCharsets.ISO_8859_1)));
+        }
     }
 
     @Test
@@ -158,6 +278,11 @@ class CandidateMailTest {
         assertThat(CandidateMailer.frontend(List.of("http://example.org", "https://app.example.org/*",
                 "https://user@example.org", "https://app.example.org?target=other", "*"))).isNull();
         assertThat(CandidateMailer.frontend(List.of("http://localhost:5173/"))).isEqualTo("http://localhost:5173");
+    }
+
+    private void sendPending(CandidateMailRequested request) {
+        tx.executeWithoutResult(status -> outbox.enqueue(request));
+        mailer.drain();
     }
 
     private CandidateMailRequested request(Entry... entries) {

@@ -10,13 +10,16 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.util.unit.DataSize;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Optional;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -36,6 +39,8 @@ class SearchCardImageCleanupServiceTest {
         SearchCardImage image = image(501L, "search-card-images/7/image.png");
         when(repository.findTop100BySearchCardIdIsNullAndCreatedAtBeforeOrderByIdAsc(any()))
                 .thenReturn(List.of(image));
+        when(repository.findByIdAndSearchCardIdIsNullAndCreatedAtBefore(eq(501L), any()))
+                .thenReturn(Optional.of(image));
         SearchCardImageCleanupService service = service();
 
         service.cleanupExpiredOrphans();
@@ -49,6 +54,8 @@ class SearchCardImageCleanupServiceTest {
         SearchCardImage image = image(501L, "search-card-images/7/image.png");
         when(repository.findTop100BySearchCardIdIsNullAndCreatedAtBeforeOrderByIdAsc(any()))
                 .thenReturn(List.of(image));
+        when(repository.findByIdAndSearchCardIdIsNullAndCreatedAtBefore(eq(501L), any()))
+                .thenReturn(Optional.of(image));
         doThrow(new RuntimeException("S3 unavailable"))
                 .when(imageStorage).delete("search-card-images/7/image.png");
 
@@ -57,11 +64,26 @@ class SearchCardImageCleanupServiceTest {
         verify(repository, never()).delete(image);
     }
 
+    @Test
+    void 조회_후_수색카드에_연결된_사진은_정리하지_않는다() {
+        SearchCardImage stale = image(501L, "search-card-images/7/image.png");
+        when(repository.findTop100BySearchCardIdIsNullAndCreatedAtBeforeOrderByIdAsc(any()))
+                .thenReturn(List.of(stale));
+        when(repository.findByIdAndSearchCardIdIsNullAndCreatedAtBefore(eq(501L), any()))
+                .thenReturn(Optional.empty());
+
+        service().cleanupExpiredOrphans();
+
+        verify(repository, never()).delete(any());
+        verify(imageStorage, never()).delete(any());
+    }
+
     private SearchCardImageCleanupService service() {
         return new SearchCardImageCleanupService(
                 repository,
                 imageStorage,
-                new SearchCardImageProperties(DataSize.ofMegabytes(10), Duration.ofHours(24))
+                new SearchCardImageProperties(DataSize.ofMegabytes(10), Duration.ofHours(24)),
+                TransactionOperations.withoutTransaction()
         );
     }
 

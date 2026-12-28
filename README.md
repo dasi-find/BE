@@ -71,6 +71,10 @@ AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001
 [`docs/integration/ai-analysis-api.md`](docs/integration/ai-analysis-api.md)를
 참고합니다. 경찰관서 일일 수집, 수색카드 등록·수정 후 자동 비교와 새 습득물 재매칭 방법은 [경찰 습득물 연동과 테스트](docs/integration/local-ai.md)에 정리했습니다.
 
+## 수색카드 사진 수정
+
+`PATCH /api/v1/search-cards/{searchCardId}`의 선택 필드 `imageIds`는 저장할 최종 사진 ID 목록입니다. 기존 요청과 같이 생략하거나 null을 보내면 기존 사진을 유지합니다. 빈 배열은 모든 사진을 제거합니다. 총 5장까지 기존 사진과 본인의 새 미연결 사진을 함께 보낼 수 있습니다. 중복 ID나 다른 카드의 사진은 허용하지 않습니다. 새 분석에도 같은 사진을 전달합니다. 저장이 완료되면 빠진 사진의 실제 파일은 삭제 대기 작업으로 정리합니다.
+
 ## 실행
 
 ```bash
@@ -95,7 +99,7 @@ Spring Security가 추가된 상태이므로 인증 설정 구현 전에는 임�
 시작 10초 후부터 1분 주기로 만료 시각을 지난 `ACTIVE` 카드를 `EXPIRED`로 전환합니다.
 `app.search-card.expiration-interval`, `app.search-card.expiration-initial-delay`로
 주기를 조정할 수 있습니다. 만료된 카드의 수정·수색 종료 요청은 작업 실행 전에도
-거절하며, 조회·삭제는 가능합니다. 만료 시 데이터는 보존됩니다.
+거절하며, 조회·삭제는 가능합니다. 만료 시 데이터는 보존됩니다. 만료 3일 전부터 예고를 한 번, 기한이 지나면 종료 안내를 한 번 서비스 알림으로 생성합니다.
 
 요청 DTO의 클래스명과 파일명은 `ReqDTO`, 응답 DTO는 `ResDTO` 접미사를 사용합니다.
 예: `LoginReqDTO.java`, `LoginResDTO.java`. 공통 응답은 `ApiResDTO`, AI 연동 DTO에도
@@ -118,7 +122,7 @@ Spring Security가 추가된 상태이므로 인증 설정 구현 전에는 임�
 참고합니다. 홈의 미확인 알림 수는 실제 저장된 알림을 집계합니다.
 알림 목록·읽음·미확인 개수 API는 [`docs/integration/notification-api.md`](docs/integration/notification-api.md)를
 참고합니다. 카드별 비교가 끝나면 상위 5개에서 근거와 중복 여부를 확인해 서비스 알림을 생성합니다.
-이메일은 수신에 동의한 회원에게 이번에 생성한 후보 알림을 한 통으로 묶어 보냅니다. 실제 발송에는 SMTP 설정이 필요합니다.
+이메일은 수신에 동의한 회원에게 이번에 생성한 후보 알림을 한 통으로 묶어 보냅니다. 실제 발송에는 SMTP 설정이 필요합니다. 미발송 대기 작업을 복구하려면 V11 마이그레이션까지 적용합니다. 발송 결과가 불명확한 경우 중복 방지를 위해 자동으로 다시 보내지 않습니다.
 
 ## 프로필
 

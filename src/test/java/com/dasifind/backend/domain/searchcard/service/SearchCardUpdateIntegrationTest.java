@@ -10,13 +10,18 @@ import com.dasifind.backend.domain.searchcard.entity.LostLocation;
 import com.dasifind.backend.domain.searchcard.entity.SearchCard;
 import com.dasifind.backend.domain.searchcard.image.entity.SearchCardImage;
 import com.dasifind.backend.domain.searchcard.image.model.SearchCardImageType;
+import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageDeletionTaskRepository;
 import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageRepository;
 import com.dasifind.backend.domain.searchcard.repository.LostLocationRepository;
 import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
 import com.dasifind.backend.domain.user.entity.User;
 import com.dasifind.backend.domain.user.repository.UserRepository;
+import com.dasifind.backend.global.error.BusinessException;
+import com.dasifind.backend.global.error.ErrorCode;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -29,6 +34,7 @@ import java.time.LocalTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(properties = "app.ai.analysis.base-url=")
 @ActiveProfiles("test")
@@ -52,6 +58,9 @@ class SearchCardUpdateIntegrationTest {
 
     @Autowired
     private UserRepository userRepository;
+
+    @Autowired
+    private SearchCardImageDeletionTaskRepository deletions;
 
     @Autowired
     private EntityManager entityManager;
@@ -103,7 +112,7 @@ class SearchCardUpdateIntegrationTest {
         SearchCardUpdateResDTO response = service.update(
                 user.getId(),
                 searchCard.getId(),
-                request(newAnalysis.getId())
+                request(newAnalysis.getId(), null)
         );
         entityManager.flush();
         entityManager.clear();
@@ -127,6 +136,86 @@ class SearchCardUpdateIntegrationTest {
         assertThat(searchCardAnalysisRepository.findById(newAnalysis.getId())).isPresent();
     }
 
+    @Test
+    void 선택한_기존_사진과_새_사진만_연결하고_나머지는_삭제_예약한다() {
+        Long owner = user("owner");
+        Long card = card(owner);
+        SearchCardImage keep = image(owner, card, "keep");
+        SearchCardImage remove = image(owner, card, "remove");
+        SearchCardImage add = image(owner, null, "add");
+
+        service.update(owner, card, request(saveAnalysis(owner, "NAVY").getId(),
+                List.of(keep.getId(), add.getId())));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(searchCardImageRepository.findAllBySearchCardIdOrderByIdAsc(card))
+                .extracting(SearchCardImage::getId).containsExactly(keep.getId(), add.getId());
+        assertThat(searchCardImageRepository.findById(remove.getId())).isEmpty();
+        assertThat(deletions.findAll()).extracting(task -> task.getStorageKey())
+                .containsExactly(remove.getStorageKey());
+
+        service.update(owner, card, request(saveAnalysis(owner, "BLACK").getId(), List.of()));
+        entityManager.flush();
+        entityManager.clear();
+
+        assertThat(searchCardImageRepository.findAllBySearchCardIdOrderByIdAsc(card)).isEmpty();
+        assertThat(deletions.findAll()).extracting(task -> task.getStorageKey()).containsExactlyInAnyOrder(
+                remove.getStorageKey(), keep.getStorageKey(), add.getStorageKey());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"duplicate", "unknown", "otherUser", "otherCard"})
+    void 사용할_수_없는_사진이_섞이면_기존_사진과_신규_사진을_변경하지_않는다(String reason) {
+        Long owner = user("owner");
+        Long cardId = card(owner);
+        SearchCardImage original = image(owner, cardId, "original");
+        SearchCardImage pending = image(owner, null, "pending");
+        Long invalidId = switch (reason) {
+            case "duplicate" -> pending.getId();
+            case "otherUser" -> image(user("other"), null, "other-user").getId();
+            case "otherCard" -> image(owner, card(owner), "other-card").getId();
+            default -> Long.MAX_VALUE;
+        };
+        ErrorCode expected = switch (reason) {
+            case "duplicate" -> ErrorCode.INVALID_REQUEST;
+            case "otherUser" -> ErrorCode.FORBIDDEN;
+            case "otherCard" -> ErrorCode.DUPLICATE_REQUEST;
+            default -> ErrorCode.RESOURCE_NOT_FOUND;
+        };
+        var update = request(saveAnalysis(owner, "NAVY").getId(), List.of(pending.getId(), invalidId));
+
+        assertThatThrownBy(() -> service.update(owner, cardId, update))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        exception -> assertThat(exception.getErrorCode()).isEqualTo(expected));
+        assertThat(pending.getSearchCardId()).isNull();
+        assertThat(searchCardImageRepository.findById(original.getId())).isPresent();
+        assertThat(deletions.findAll()).isEmpty();
+    }
+
+    private Long user(String name) {
+        return userRepository.saveAndFlush(User.create(name + "@example.com", "encoded", name, true)).getId();
+    }
+
+    private Long card(Long owner) {
+        var now = LocalDateTime.now();
+        Long cardId = searchCardRepository.saveAndFlush(SearchCard.create(
+                owner, saveAnalysis(owner, "BLACK").getId(), "WALLET", "기존 지갑", List.of("BLACK"),
+                null, null, "기존 특징", LocalDate.now().minusDays(1), null, null, now)).getId();
+        lostLocationRepository.saveAndFlush(LostLocation.create(cardId, "기존 위치", "기존 주소",
+                BigDecimal.valueOf(37), BigDecimal.valueOf(127), null, now));
+        return cardId;
+    }
+
+    private SearchCardImage image(Long user, Long searchCardId, String key) {
+        var image = SearchCardImage.create(user, "search-card-images/" + key + ".jpg",
+                SearchCardImageType.ACTUAL, "image/jpeg", 1024);
+        if (searchCardId != null) {
+            image.attachTo(searchCardId);
+        }
+        return searchCardImageRepository.saveAndFlush(image);
+    }
+
     private SearchCardAnalysis saveAnalysis(Long userId, String color) {
         return searchCardAnalysisRepository.saveAndFlush(SearchCardAnalysis.create(
                 userId,
@@ -143,7 +232,7 @@ class SearchCardUpdateIntegrationTest {
         ));
     }
 
-    private SearchCardUpdateReqDTO request(Long analysisId) {
+    private SearchCardUpdateReqDTO request(Long analysisId, List<Long> imageIds) {
         return new SearchCardUpdateReqDTO(
                 analysisId,
                 "WALLET",
@@ -161,7 +250,8 @@ class SearchCardUpdateIntegrationTest {
                         new BigDecimal("37.3947000"),
                         new BigDecimal("127.1112000"),
                         "카페에서 마지막으로 사용했습니다."
-                )
+                ),
+                imageIds
         );
     }
 }
