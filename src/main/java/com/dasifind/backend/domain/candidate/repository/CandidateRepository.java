@@ -1,6 +1,7 @@
 package com.dasifind.backend.domain.candidate.repository;
 
 import com.dasifind.backend.domain.candidate.entity.Candidate;
+import com.dasifind.backend.domain.searchcard.entity.SearchCard;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Lock;
@@ -62,6 +63,11 @@ public interface CandidateRepository extends JpaRepository<Candidate, Long> {
     @EntityGraph(attributePaths = {"searchCard", "policeItem"})
     @Query("select c from Candidate c where c.id = :id")
     Optional<Candidate> findWithItemsById(@Param("id") Long id);
+
+    // Serialize exclusions with the final ranking check. Lock the card before the candidate.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select card from SearchCard card where card.id = (select c.searchCard.id from Candidate c where c.id = :id)")
+    Optional<SearchCard> lockCardForFeedback(@Param("id") Long id);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select c from Candidate c where c.id = :id")

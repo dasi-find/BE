@@ -57,9 +57,8 @@ public class CardMatching {
         worker.execute(task);
     }
 
-    void rank(MatchingStore.Batch batch) {
-        var ranking = client.rank(batch.request());
-        store.apply(batch, ranking);
+    RankingClient.Response rank(MatchingStore.Batch batch) {
+        return client.rank(batch.request());
     }
 
     static boolean isTemporary(RuntimeException failure) {
@@ -74,7 +73,7 @@ public class CardMatching {
                 try {
                     var batch = store.prepare(request);
                     if (batch == null) return;
-                    rank(batch);
+                    store.apply(batch, rank(batch));
                 } catch (RuntimeException failure) {
                     // Never log upstream bodies, the user's text, or credentials.
                     boolean temporary = isTemporary(failure);

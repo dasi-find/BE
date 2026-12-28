@@ -32,12 +32,14 @@ public class CandidateInteractionService {
 
     public CandidateFeedbackResDTO feedback(Long userId, Long candidateId, CandidateFeedback feedback) {
         if (feedback == null) throw new BusinessException(ErrorCode.REQUIRED_FIELD_MISSING);
+        candidates.lockCardForFeedback(candidateId);
         Candidate candidate = ownedForUpdate(userId, candidateId);
         candidate.updateFeedback(feedback);
         return CandidateFeedbackResDTO.from(candidate);
     }
 
     public CandidateFeedbackResDTO clearFeedback(Long userId, Long candidateId) {
+        candidates.lockCardForFeedback(candidateId);
         Candidate candidate = ownedForUpdate(userId, candidateId);
         candidate.clearFeedback();
         return CandidateFeedbackResDTO.from(candidate);

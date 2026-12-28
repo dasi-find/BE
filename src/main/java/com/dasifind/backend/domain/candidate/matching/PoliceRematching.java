@@ -13,6 +13,9 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.RejectedExecutionException;
 
 /** Coalesce imports. At most one scan task competes with interactive requests for the AI worker. */
@@ -26,6 +29,9 @@ class PoliceRematching {
     private final MatchingStore store;
 
     private final ArrayDeque<Long> page = new ArrayDeque<>();
+    // Keep only unfinished cards between imports. Completed assessments are skipped on replay.
+    private record Pending(CardMatching.Requested key, Set<Long> changed) {}
+    private final TreeMap<Long, Pending> pendingAlerts = new TreeMap<>();
     private long afterCard;
     private long afterItem;
     // Keep overlapping imports until their own complete scan, even if a queue submission fails.
@@ -68,16 +74,30 @@ class PoliceRematching {
             if (page.isEmpty()) {
                 page.addAll(cards.findActiveIdsAfter(afterCard, LocalDateTime.now(), PageRequest.of(0, 64)));
                 if (page.isEmpty()) {
+                    pendingAlerts.tailMap(afterCard, false).clear();
                     finished();
                     return;
                 }
             }
-            var batch = store.prepareUpdates(page.getFirst(), afterItem, scanSince);
+            long cardId = page.getFirst();
+            // Cards skipped by the active-card query have closed, expired or been deleted.
+            pendingAlerts.subMap(afterCard, false, cardId, false).clear();
+            var pending = pendingAlerts.get(cardId);
+            var batch = store.prepareUpdates(cardId, afterItem, scanSince);
             if (batch != null) {
-                matching.rank(batch);
+                if (pending == null || !pending.key().equals(batch.key())) {
+                    pending = new Pending(batch.key(), new HashSet<>());
+                    pendingAlerts.put(cardId, pending);
+                }
+                pending.changed().addAll(store.applyUpdates(batch, matching.rank(batch)));
                 afterItem = batch.versions().keySet().stream().mapToLong(Long::longValue).max().orElseThrow();
             }
             if (batch == null || batch.versions().size() < PoliceShortlist.LIMIT) {
+                // A full final batch is followed by an empty page. Notify once for the entire card.
+                if (pending != null) {
+                    store.finishUpdates(pending.key(), pending.changed());
+                    pendingAlerts.remove(cardId);
+                }
                 nextCard();
             }
             retried = false;

@@ -117,7 +117,8 @@ Spring Security가 추가된 상태이므로 인증 설정 구현 전에는 임�
 홈 요약과 수색카드 후보 집계는 [`docs/integration/home-api.md`](docs/integration/home-api.md)를
 참고합니다. 홈의 미확인 알림 수는 실제 저장된 알림을 집계합니다.
 알림 목록·읽음·미확인 개수 API는 [`docs/integration/notification-api.md`](docs/integration/notification-api.md)를
-참고합니다. 이벤트 기반 알림 자동 생성과 이메일 발송은 후속 구현 대상입니다.
+참고합니다. 카드별 비교가 끝나면 상위 5개에서 근거와 중복 여부를 확인해 서비스 알림을 생성합니다.
+이메일은 수신에 동의한 회원에게 이번에 생성한 후보 알림을 한 통으로 묶어 보냅니다. 실제 발송에는 SMTP 설정이 필요합니다.
 
 ## 프로필
 
