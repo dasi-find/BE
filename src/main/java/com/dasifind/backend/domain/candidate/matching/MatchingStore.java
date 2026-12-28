@@ -5,6 +5,7 @@ import com.dasifind.backend.domain.candidate.repository.CandidateRepository;
 import com.dasifind.backend.domain.policeitem.entity.PoliceItem;
 import com.dasifind.backend.domain.policeitem.repository.PoliceItemRepository;
 import com.dasifind.backend.domain.searchcard.analysis.repository.SearchCardAnalysisRepository;
+import com.dasifind.backend.domain.searchcard.entity.SearchCard;
 import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -12,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -34,6 +36,21 @@ class MatchingStore {
         var card = cards.findById(key.cardId()).orElse(null);
         if (!key.current(card)) return null;
         var found = shortlist.select(card);
+        if (found.isEmpty()) return null;
+        // An import may already have covered part of this card's initial shortlist.
+        var current = candidates.findCurrentItemIds(card.getId(), found.stream().map(PoliceItem::getId).toList());
+        return prepare(key, card, found.stream().filter(item -> !current.contains(item.getId())).toList());
+    }
+
+    @Transactional(readOnly = true)
+    public Batch prepareUpdates(long cardId, long afterItemId, LocalDateTime scanSince) {
+        var card = cards.findById(cardId).orElse(null);
+        if (card == null || !card.isActiveAt(LocalDateTime.now())) return null;
+        var key = new CardMatching.Requested(cardId, card.getAnalysisId());
+        return prepare(key, card, shortlist.select(card, new PoliceShortlist.Updates(afterItemId, scanSince)));
+    }
+
+    private Batch prepare(CardMatching.Requested key, SearchCard card, List<PoliceItem> found) {
         if (found.isEmpty()) return null;
         var analysis = analyses.findById(key.analysisId()).orElse(null);
         if (analysis == null) return null;

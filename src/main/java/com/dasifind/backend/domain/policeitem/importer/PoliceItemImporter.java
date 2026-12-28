@@ -4,6 +4,7 @@ import com.dasifind.backend.domain.policeitem.entity.PoliceItem;
 import com.dasifind.backend.domain.policeitem.importer.FoundItemRow.Key;
 import com.dasifind.backend.domain.policeitem.repository.PoliceItemRepository;
 import jakarta.persistence.EntityManager;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
@@ -29,8 +30,11 @@ public class PoliceItemImporter {
     private final PoliceItemRepository items;
     private final EntityManager em;
     private final ObjectReader reader;
+    private final ApplicationEventPublisher events;
 
-    public PoliceItemImporter(PoliceItemRepository items, EntityManager em, ObjectMapper mapper) {
+    public PoliceItemImporter(PoliceItemRepository items, EntityManager em, ObjectMapper mapper,
+                              ApplicationEventPublisher events) {
+        this.events = events;
         this.items = items;
         this.em = em;
         this.reader = mapper.reader()
@@ -40,9 +44,12 @@ public class PoliceItemImporter {
 
     public record ImportResult(int inserted, int updated, int unchanged) {}
 
+    public record SnapshotImported(LocalDateTime startedAt) {}
+
     @Transactional
     public ImportResult importFile(Path path) {
         if (!Files.isRegularFile(path)) throw new IllegalArgumentException("Expected a local police item file");
+        var startedAt = LocalDateTime.now();
         var seen = new HashSet<Key>();
         var batch = new ArrayList<FoundItemRow>(BATCH_SIZE);
         var result = new ImportResult(0, 0, 0);
@@ -67,7 +74,10 @@ public class PoliceItemImporter {
             // Jackson diagnostics may include the original record or a local file path.
             throw new IllegalArgumentException("Cannot read police item JSON near row " + (rowNumber + 1));
         }
-        return batch.isEmpty() ? result : apply(batch, seen, result);
+        if (!batch.isEmpty()) result = apply(batch, seen, result);
+        // Replaying the same file can also recover a comparison interrupted by a restart.
+        events.publishEvent(new SnapshotImported(startedAt));
+        return result;
     }
 
     private ImportResult apply(List<FoundItemRow> batch, Set<Key> seen, ImportResult previous) {

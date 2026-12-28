@@ -25,6 +25,10 @@ public interface CandidateRepository extends JpaRepository<Candidate, Long> {
 
     Optional<Candidate> findBySearchCardIdAndPoliceItemId(Long searchCardId, Long policeItemId);
 
+    @Query("select c.policeItem.id from Candidate c where c.searchCard.id = :cardId"
+            + " and c.policeItem.id in :itemIds and " + CURRENT)
+    List<Long> findCurrentItemIds(@Param("cardId") Long cardId, @Param("itemIds") Collection<Long> itemIds);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     List<Candidate> findBySearchCardIdAndPoliceItemIdInOrderByIdAsc(Long cardId, Collection<Long> ids);
 

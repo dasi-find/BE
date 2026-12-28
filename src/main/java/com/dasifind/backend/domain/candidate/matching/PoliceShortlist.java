@@ -1,5 +1,6 @@
 package com.dasifind.backend.domain.candidate.matching;
 
+import com.dasifind.backend.domain.candidate.entity.Candidate;
 import com.dasifind.backend.domain.policeitem.entity.PoliceItem;
 import com.dasifind.backend.domain.searchcard.entity.SearchCard;
 import jakarta.persistence.EntityManager;
@@ -7,6 +8,7 @@ import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Predicate;
 import org.springframework.stereotype.Repository;
 
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -22,7 +24,13 @@ class PoliceShortlist {
         this.em = em;
     }
 
+    record Updates(long afterItemId, LocalDateTime scanSince) {}
+
     List<PoliceItem> select(SearchCard card) {
+        return select(card, null);
+    }
+
+    List<PoliceItem> select(SearchCard card, Updates updates) {
         var cb = em.getCriteriaBuilder();
         var query = cb.createQuery(PoliceItem.class);
         var item = query.from(PoliceItem.class);
@@ -51,11 +59,29 @@ class PoliceShortlist {
                 };
         Predicate familyHit = cb.or(families.stream().map(term -> cb.or(contains(category, term),
                 contains(name, term))).toArray(Predicate[]::new));
+        Predicate related = cb.or(nameHit, familyHit);
+        if (updates != null) {
+            // Keyset pagination keeps later records reachable even if a result has no usable score.
+            var current = query.subquery(Long.class);
+            var candidate = current.from(Candidate.class);
+            current.select(candidate.get("id")).where(
+                    cb.equal(candidate.get("searchCard"), card),
+                    cb.equal(candidate.get("policeItem"), item),
+                    cb.equal(candidate.get("assessedAnalysisId"), card.getAnalysisId()),
+                    cb.equal(candidate.get("assessedPoliceItemVersion"), item.get("version")));
+            // A card saved during import could not see any of the uncommitted batches.
+            var since = updates.scanSince().isBefore(card.getUpdatedAt())
+                    ? updates.scanSince() : card.getUpdatedAt();
+            query.select(item).where(cb.greaterThan(item.get("id"), updates.afterItemId()),
+                    cb.greaterThanOrEqualTo(item.get("updatedAt"), since),
+                    related, cb.not(cb.exists(current))).orderBy(cb.asc(item.get("id")));
+            return em.createQuery(query).setMaxResults(LIMIT).getResultList();
+        }
         var color = cb.lower(cb.coalesce(item.<String>get("color"), ""));
         Predicate colorHit = cb.or(colors.stream().map(value -> contains(color, value)).toArray(Predicate[]::new));
         var date = item.<java.time.LocalDate>get("foundDate");
         // Date and color only prioritize records already related by name, brand or kind.
-        query.select(item).where(cb.or(nameHit, familyHit)).orderBy(
+        query.select(item).where(related).orderBy(
                 cb.desc(cb.<Integer>selectCase().when(cb.and(nameHit, familyHit), 2).when(nameHit, 1).otherwise(0)),
                 cb.desc(cb.<Integer>selectCase().when(cb.greaterThanOrEqualTo(date, card.getLostDate()), 1).otherwise(0)),
                 cb.desc(cb.<Integer>selectCase().when(colorHit, 1).otherwise(0)),

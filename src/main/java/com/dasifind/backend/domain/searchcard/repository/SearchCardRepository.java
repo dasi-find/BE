@@ -26,6 +26,14 @@ public interface SearchCardRepository extends JpaRepository<SearchCard, Long> {
             """)
     List<SearchCard> findActiveForHome(@Param("userId") Long userId, @Param("now") LocalDateTime now);
 
+    @Query("""
+            select card.id from SearchCard card
+            where card.id > :afterId and card.searchExpiresAt >= :now
+                and card.status = com.dasifind.backend.domain.searchcard.model.SearchCardStatus.ACTIVE
+            order by card.id
+            """)
+    List<Long> findActiveIdsAfter(@Param("afterId") long afterId, @Param("now") LocalDateTime now, Pageable page);
+
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
             update SearchCard card

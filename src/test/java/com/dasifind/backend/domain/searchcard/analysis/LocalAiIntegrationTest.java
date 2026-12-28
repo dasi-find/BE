@@ -3,6 +3,7 @@ package com.dasifind.backend.domain.searchcard.analysis;
 import com.dasifind.backend.domain.candidate.dto.response.CandidateDetailResDTO;
 import com.dasifind.backend.domain.candidate.dto.response.CandidateListResDTO;
 import com.dasifind.backend.domain.policeitem.entity.PoliceItem;
+import com.dasifind.backend.domain.policeitem.importer.PoliceItemImporter;
 import com.dasifind.backend.domain.policeitem.model.PoliceItemDetails;
 import com.dasifind.backend.domain.policeitem.model.PoliceItemSource;
 import com.dasifind.backend.domain.policeitem.repository.PoliceItemRepository;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.test.annotation.DirtiesContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -28,6 +30,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -50,6 +54,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class LocalAiIntegrationTest {
     @Autowired MockMvc mvc;
+    @Autowired PoliceItemImporter importer;
     @Autowired ObjectMapper mapper;
     @Autowired UserRepository users;
     @Autowired SearchCardRepository cards;
@@ -128,6 +133,34 @@ class LocalAiIntegrationTest {
         assertThat(detail.scores().locationScore()).isNull();
         assertThat(detail.scores().textScore()).isPositive();
         assertThat(detail.reasons()).contains("대표 색상이 일치해요.");
+    }
+
+    @Test
+    void receivesLaterPoliceItemAndItsCorrectionWithoutEditingTheCard(@TempDir Path dir) throws Exception {
+        var card = createReviewedCard();
+        var path = dir.resolve("police_items.json");
+        String snapshot = """
+                [{"source":"POLICE","atc_id":"TEST-LATE","found_sequence":"1",
+                  "item_name":"남색 지갑","color":"남색","category":"지갑","found_date":"2025-08-18"}]
+                """;
+        importer.importFile(Files.writeString(path, snapshot));
+        var candidate = await().atMost(java.time.Duration.ofSeconds(65)).until(
+                () -> result(get("/api/v1/search-cards/{id}/candidates", card.getId()), CandidateListResDTO.class),
+                list -> list.totalElements() == 1).content().getFirst();
+        assertThat(candidate.itemName()).isEqualTo("남색 지갑");
+        importer.importFile(Files.writeString(path, snapshot.replace("남색 지갑", "남색 카드지갑")));
+        await().atMost(java.time.Duration.ofSeconds(65)).untilAsserted(() -> {
+            var list = result(get("/api/v1/search-cards/{id}/candidates", card.getId()), CandidateListResDTO.class);
+            assertThat(list.content()).singleElement().satisfies(row -> {
+                assertThat(row.candidateId()).isEqualTo(candidate.candidateId());
+                assertThat(row.itemName()).isEqualTo("남색 카드지갑");
+                assertThat(row.totalScore()).isPositive();
+            });
+        });
+        var detail = result(get("/api/v1/candidates/{id}", candidate.candidateId()), CandidateDetailResDTO.class);
+        assertThat(detail.policeItem().policeManagementNo()).isEqualTo("TEST-LATE");
+        assertThat(detail.scores().textScore()).isPositive();
+        assertThat(detail.reasons()).contains("물품명이 같아요.");
     }
 
     private PoliceItem item(String number, String name, String category, String color, String description) {

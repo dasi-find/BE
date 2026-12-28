@@ -14,6 +14,7 @@ import org.springframework.test.context.ActiveProfiles;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -121,6 +122,50 @@ class PoliceItemImporterIntegrationTest {
             assertThat(item.getItemName()).isEqualTo("지갑 [PHONE] [NUMBER]");
             assertThat(item.getManagementNo()).isEqualTo("0012345678");
         });
+    }
+
+    @Test
+    void watchingRequiresAFileOptionButAllowsTheFirstSnapshotToArriveLater() {
+        assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments("--refind.watch-police-items")))
+                .isInstanceOf(IllegalArgumentException.class);
+        var absent = folder.resolve("pending.json");
+        assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments("--refind.police-items-file=" + absent)))
+                .isInstanceOf(IllegalArgumentException.class);
+        var active = new PoliceItemImportRunner(importer);
+        try {
+            active.run(new DefaultApplicationArguments("--refind.police-items-file=" + absent,
+                    "--refind.watch-police-items"));
+            assertThat(items.count()).isZero();
+        } finally {
+            active.close();
+        }
+    }
+
+    @Test
+    void watchesOnlyAtomicReplacementsAndRecoversFromInvalidSnapshots() throws IOException {
+        var active = new PoliceItemImportRunner(importer);
+        try {
+            var path = folder.resolve("published.json");
+            active.run(new DefaultApplicationArguments("--refind.police-items-file=" + path,
+                    "--refind.watch-police-items"));
+            Files.move(write("[" + ROW + "]"), path, StandardCopyOption.ATOMIC_MOVE);
+            active.refresh();
+            var item = items.findAll().getFirst();
+            assertThat(item.getItemName()).isEqualTo("카드지갑");
+            Files.move(write("[" + ROW.replace("카드지갑", "실패") + ",{}]"), path, StandardCopyOption.ATOMIC_MOVE);
+            active.refresh();
+            assertThat(items.findAll().getFirst().getVersion()).isZero();
+            Files.move(write("[" + ROW.replace("카드지갑", "동전지갑") + "]"), path, StandardCopyOption.ATOMIC_MOVE);
+            active.refresh();
+            active.refresh();
+            assertThat(items.findAll()).singleElement().satisfies(updated -> {
+                assertThat(updated.getId()).isEqualTo(item.getId());
+                assertThat(updated.getItemName()).isEqualTo("동전지갑");
+                assertThat(updated.getVersion()).isOne();
+            });
+        } finally {
+            active.close();
+        }
     }
 
     private Path write(String value) throws IOException {
