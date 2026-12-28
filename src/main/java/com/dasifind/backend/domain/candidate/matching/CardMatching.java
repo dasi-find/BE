@@ -53,20 +53,31 @@ public class CardMatching {
         submit(request, true);
     }
 
+    void enqueue(Runnable task) {
+        worker.execute(task);
+    }
+
+    void rank(MatchingStore.Batch batch) {
+        var ranking = client.rank(batch.request());
+        store.apply(batch, ranking);
+    }
+
+    static boolean isTemporary(RuntimeException failure) {
+        return failure instanceof ResourceAccessException
+                || failure instanceof TransientDataAccessException
+                || (failure instanceof RestClientResponseException http && http.getStatusCode().is5xxServerError());
+    }
+
     private void submit(Requested request, boolean retry) {
         try {
             worker.execute(() -> {
                 try {
                     var batch = store.prepare(request);
                     if (batch == null) return;
-                    var ranking = client.rank(batch.request());
-                    store.apply(batch, ranking);
+                    rank(batch);
                 } catch (RuntimeException failure) {
                     // Never log upstream bodies, the user's text, or credentials.
-                    boolean temporary = failure instanceof ResourceAccessException
-                            || failure instanceof TransientDataAccessException
-                            || (failure instanceof RestClientResponseException http
-                                && http.getStatusCode().is5xxServerError());
+                    boolean temporary = isTemporary(failure);
                     log.warn("Candidate ranking failed for card {} ({}), retry={}", request.cardId(),
                             failure.getClass().getSimpleName(), retry && temporary);
                     if (retry && temporary) submit(request, false);
