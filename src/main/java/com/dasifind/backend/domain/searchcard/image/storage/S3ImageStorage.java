@@ -10,6 +10,9 @@ import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 import software.amazon.awssdk.services.s3.presigner.model.GetObjectPresignRequest;
 
+import java.io.IOException;
+import java.time.Duration;
+
 @Component
 public class S3ImageStorage implements ImageStorage {
 
@@ -56,6 +59,24 @@ public class S3ImageStorage implements ImageStorage {
             return s3Presigner.presignGetObject(presignRequest).url().toExternalForm();
         } catch (RuntimeException exception) {
             throw new ImageStorageException("Failed to create S3 image download URL", exception);
+        }
+    }
+
+    @Override
+    public byte[] read(String storageKey, int maxBytes) {
+        var request = GetObjectRequest.builder().bucket(properties.bucket()).key(storageKey)
+                .range("bytes=0-" + maxBytes)
+                .overrideConfiguration(c -> c.apiCallTimeout(Duration.ofSeconds(10)))
+                .build();
+        try (var stream = s3Client.getObject(request)) {
+            var data = stream.readNBytes(maxBytes + 1);
+            if (data.length > maxBytes) {
+                stream.abort();
+                throw new IOException("Image exceeds limit");
+            }
+            return data;
+        } catch (IOException | RuntimeException failure) {
+            throw new ImageStorageException("Could not read card image", failure);
         }
     }
 

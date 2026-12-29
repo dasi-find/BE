@@ -7,7 +7,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.TransientDataAccessException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
@@ -27,6 +31,10 @@ public class CardMatching {
     private final AiAnalysisProperties ai;
     private final MatchingStore store;
     private final RankingClient client;
+    private final MatchingTaskRepository tasks;
+    private long recoveryCursor;
+
+    record Queued(long id) {}
 
     record Requested(Long cardId, Long analysisId) {
         boolean current(SearchCard card) {
@@ -35,22 +43,37 @@ public class CardMatching {
         }
     }
 
-    CardMatching(ApplicationEventPublisher events, AiAnalysisProperties ai, MatchingStore store, RankingClient client) {
+    CardMatching(ApplicationEventPublisher events, AiAnalysisProperties ai, MatchingStore store, RankingClient client,
+                 MatchingTaskRepository tasks) {
         this.events = events;
         this.ai = ai;
         this.store = store;
         this.client = client;
+        this.tasks = tasks;
     }
 
+    @Transactional(propagation = Propagation.MANDATORY)
     public boolean request(SearchCard card) {
         if (!ai.isConfigured()) return false;
-        events.publishEvent(new Requested(card.getId(), card.getAnalysisId()));
+        events.publishEvent(new Queued(tasks.save(new MatchingTask(card)).getId()));
         return true;
     }
 
     @TransactionalEventListener
-    public void afterCommit(Requested request) {
-        submit(request, true);
+    public void afterCommit(Queued task) {
+        submit(task.id(), true);
+    }
+
+    @Scheduled(initialDelay = 10000, fixedDelay = 60000)
+    public synchronized void recover() {
+        if (!ai.isConfigured()) return;
+        // Bound the number of signals and avoid starving later cards after persistent failures.
+        var ids = tasks.pendingCards(recoveryCursor, PageRequest.ofSize(64));
+        for (long id : ids) {
+            if (!submit(id, true)) return;
+            recoveryCursor = id;
+        }
+        if (ids.size() < 64) recoveryCursor = 0;
     }
 
     void enqueue(Runnable task) {
@@ -67,23 +90,28 @@ public class CardMatching {
                 || (failure instanceof RestClientResponseException http && http.getStatusCode().is5xxServerError());
     }
 
-    private void submit(Requested request, boolean retry) {
+    private boolean submit(long id, boolean retry) {
         try {
-            worker.execute(() -> {
+            enqueue(() -> {
                 try {
-                    var batch = store.prepare(request);
-                    if (batch == null) return;
-                    store.apply(batch, rank(batch));
+                    var task = tasks.findById(id).orElse(null);
+                    if (task == null) return;
+                    var batch = store.prepare(task.request());
+                    if (batch != null) store.apply(batch, rank(batch));
+                    // A crash before deletion is safe. prepare skips committed scores on replay.
+                    tasks.deleteById(id);
                 } catch (RuntimeException failure) {
                     // Never log upstream bodies, the user's text, or credentials.
                     boolean temporary = isTemporary(failure);
-                    log.warn("Candidate ranking failed for card {} ({}), retry={}", request.cardId(),
+                    log.warn("Candidate ranking failed for task {} ({}), retry={}", id,
                             failure.getClass().getSimpleName(), retry && temporary);
-                    if (retry && temporary) submit(request, false);
+                    if (retry && temporary) submit(id, false);
                 }
             });
+            return true;
         } catch (RejectedExecutionException saturated) {
-            log.warn("Candidate ranking queue unavailable for card {}", request.cardId());
+            log.warn("Candidate ranking queue unavailable, retaining task {}", id);
+            return false;
         }
     }
 

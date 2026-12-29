@@ -5,6 +5,7 @@ import com.dasifind.backend.domain.searchcard.entity.SearchCard;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.domain.Page;
@@ -25,6 +26,13 @@ public interface CandidateRepository extends JpaRepository<Candidate, Long> {
     String INCLUDED = "(c.feedback is null or c.feedback <> com.dasifind.backend.domain.candidate.model.CandidateFeedback.NOT_MINE)";
 
     Optional<Candidate> findBySearchCardIdAndPoliceItemId(Long searchCardId, Long policeItemId);
+
+    boolean existsBySearchCardIdAndAssessedAnalysisIdAndMatchNoticePendingTrue(Long cardId, Long analysisId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query("update Candidate c set c.matchNoticePending = false, c.version = c.version + 1 "
+            + "where c.searchCard.id = :cardId and c.matchNoticePending = true")
+    void clearPendingNotices(long cardId);
 
     @Query("select c.policeItem.id from Candidate c where c.searchCard.id = :cardId"
             + " and c.policeItem.id in :itemIds and " + CURRENT)

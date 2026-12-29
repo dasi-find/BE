@@ -1,0 +1,1 @@
+ALTER TABLE police_item ADD COLUMN image_sha256 VARCHAR(64) NULL;

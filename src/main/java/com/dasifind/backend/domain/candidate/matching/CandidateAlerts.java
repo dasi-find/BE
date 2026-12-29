@@ -30,11 +30,10 @@ class CandidateAlerts {
     private final ApplicationEventPublisher events;
 
     // MatchingStore holds the card's write lock through both the history check and insert.
-    void create(SearchCard card, Set<Long> changed) {
-        if (changed.isEmpty()) return;
+    void create(SearchCard card) {
         var top = candidates.findVisiblePage(card.getId(), null, false, PageRequest.of(0, MatchingStore.TOP))
                 .getContent().stream()
-                .filter(c -> changed.contains(c.getId()) && !c.isNotificationSuppressed())
+                .filter(c -> c.isMatchNoticePending() && !c.isNotificationSuppressed())
                 .toList();
         if (top.isEmpty()) return;
         var notified = notifications.findNotifiedCandidateIds(top.stream().map(Candidate::getId).toList());
@@ -56,10 +55,11 @@ class CandidateAlerts {
         }
     }
 
-    // Text policy v1 emits one fact each for name, color and category. A date alone is not item evidence.
+    // Both policies require the same concrete facts. A photo score alone cannot trigger a notice.
     private static List<String> reasons(Candidate candidate) {
         var date = candidate.getPoliceItem().getFoundDate();
-        if (!Assessment.POLICY.equals(candidate.getScorePolicyVersion()) || candidate.getTotalScore().signum() <= 0
+        if (!Set.of(Assessment.POLICY, Assessment.PHOTO_POLICY).contains(candidate.getScorePolicyVersion())
+                || candidate.getTotalScore().signum() <= 0
                 || candidate.getEvidenceCoverage().signum() <= 0
                 || (date != null && date.isBefore(candidate.getSearchCard().getLostDate()))) return List.of();
         return candidate.getEvidence().stream()

@@ -94,9 +94,11 @@ public class PoliceItemImporter {
         for (FoundItemRow row : batch) {
             Key key = row.key();
             PoliceItem current = existing.get(key);
+            row = row.resolvePhoto(current);
             boolean first = seen.add(key);
             if (current == null) {
                 var item = PoliceItem.create(key.source(), key.number(), key.sequence(), row.details(null), now);
+                item.linkPhoto(row.digest());
                 existing.put(key, items.save(item));
                 inserted++;
             } else if (row.equals(FoundItemRow.from(current))) {
@@ -106,6 +108,7 @@ public class PoliceItemImporter {
                         + (inserted + updated + unchanged + 1));
             } else {
                 current.updateDetails(row.details(current), now);
+                current.linkPhoto(row.digest());
                 updated++;
             }
         }

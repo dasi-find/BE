@@ -6,7 +6,10 @@ import com.dasifind.backend.domain.candidate.repository.CandidateRepository;
 import com.dasifind.backend.domain.candidate.service.CandidateInteractionService;
 import com.dasifind.backend.domain.notification.entity.Notification;
 import com.dasifind.backend.domain.notification.repository.NotificationRepository;
+import com.dasifind.backend.domain.policeitem.entity.PoliceItem;
 import com.dasifind.backend.domain.policeitem.importer.PoliceItemImporter;
+import com.dasifind.backend.domain.policeitem.model.PoliceItemDetails;
+import com.dasifind.backend.domain.policeitem.model.PoliceItemSource;
 import com.dasifind.backend.domain.policeitem.repository.PoliceItemRepository;
 import com.dasifind.backend.domain.searchcard.analysis.client.AiAnalysisClientResDTO;
 import com.dasifind.backend.domain.searchcard.analysis.entity.SearchCardAnalysis;
@@ -57,6 +60,9 @@ class PoliceRematchingIntegrationTest {
     @Autowired PoliceItemImporter importer;
     @Autowired NotificationRepository notifications;
     @Autowired MatchingStore store;
+    @Autowired MatchingTaskRepository tasks;
+    @Autowired PoliceRematching rematching;
+    @Autowired CardMatching matching;
     @Autowired PoliceItemRepository items;
     @Autowired UserRepository users;
     @Autowired SearchCardAnalysisRepository analyses;
@@ -74,6 +80,67 @@ class PoliceRematchingIntegrationTest {
         userId = users.saveAndFlush(User.create(java.util.UUID.randomUUID() + "@example.org",
                 "encoded", "테스트", false)).getId();
         when(client.rank(any())).thenAnswer(call -> reply(call.getArgument(0)));
+    }
+
+    @Test
+    void resumesAfterTheLastRankingCommitWithoutReimportOrAnotherAiCall() {
+        var active = card("복구검증휴대용조명", 1);
+        // Simulate a lost after-commit wake-up by preparing the committed DB state directly.
+        var since = LocalDateTime.now().minusMinutes(1);
+        seed(active, "RECOVEREDNOTICE");
+        var task = tasks.saveAndFlush(new MatchingTask(since));
+        var batch = store.prepareUpdates(active.getId(), 0, since);
+        store.applyUpdates(batch, scored(batch.request(), "0.91"));
+        assertThat(visible(active).getFirst().isMatchNoticePending()).isTrue();
+        assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isZero();
+        tx.executeWithoutResult(status -> {
+            store.finishUpdates(active.getId());
+            status.setRollbackOnly();
+        });
+        assertThat(visible(active).getFirst().isMatchNoticePending()).isTrue();
+        assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isZero();
+        rematching.schedule();
+        await().atMost(6, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertThat(tasks.existsById(task.getId())).isFalse();
+            assertThat(visible(active).getFirst().isMatchNoticePending()).isFalse();
+            assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isOne();
+        });
+        store.finishUpdates(active.getId());
+        assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isOne();
+        verifyNoInteractions(client);
+    }
+
+    @Test
+    void recoversACommittedInitialRequestOnlyOnceAndDiscardsInactiveTasks() {
+        var active = card("복구검증알람시계", 1);
+        var closed = card(active.getItemName(), 1);
+        closed.close(SearchCardStatus.CLOSED, SearchCardCloseReason.SEARCH_STOPPED, LocalDateTime.now());
+        cards.saveAndFlush(closed);
+        var expired = card(active.getItemName(), 32);
+        tx.executeWithoutResult(status -> {
+            matching.request(active);
+            assertThat(tasks.pendingCards(0, PageRequest.ofSize(64))).hasSize(1);
+            status.setRollbackOnly();
+        });
+        assertThat(tasks.pendingCards(0, PageRequest.ofSize(64))).isEmpty();
+        seed(active, "RECOVEREDCARD");
+        doAnswer(call -> scored(call.getArgument(0), "0.92")).when(client).rank(any());
+        tasks.saveAllAndFlush(List.of(new MatchingTask(active), new MatchingTask(closed),
+                new MatchingTask(expired), new MatchingTask(active)));
+        matching.recover();
+        await().atMost(6, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertThat(tasks.pendingCards(0, PageRequest.ofSize(64))).isEmpty();
+            assertThat(count(active)).isOne();
+            assertThat(count(closed)).isZero();
+            assertThat(count(expired)).isZero();
+            assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isOne();
+        });
+        verify(client).rank(any());
+    }
+
+    private void seed(SearchCard card, String number) {
+        var details = new PoliceItemDetails(card.getItemName(), "기타", "검정", null, null, null, null, null, null);
+        items.saveAndFlush(PoliceItem.create(PoliceItemSource.POLICE, number, 1, details, LocalDateTime.now()));
     }
 
     @Test

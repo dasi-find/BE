@@ -61,6 +61,32 @@ class PoliceItemImporterIntegrationTest {
     }
 
     @Test
+    void tracksPhotoVersionsWithoutAcceptingPathsOrPublishingTheImage() throws IOException {
+        String hash = "ab".repeat(32);
+        String withPhoto = ROW.replace("\"image_url\"", "\"image_sha256\":\"" + hash + "\",\"image_url\"");
+        importer.importFile(write("[" + withPhoto + "]"));
+        var item = items.findAll().getFirst();
+        assertThat(item.getImageSha256()).isEqualTo(hash);
+        assertThat(item.getImageUrl()).isNull();
+        assertThat(importer.importFile(write("[" + ROW + "]"))).isEqualTo(new ImportResult(0, 0, 1));
+        assertThat(importer.importFile(write("[" + withPhoto + "]"))).isEqualTo(new ImportResult(0, 0, 1));
+        assertThat(items.findById(item.getId()).orElseThrow().getImageSha256()).isEqualTo(hash);
+        for (String invalid : java.util.List.of("../outside.jpg", hash.toUpperCase(), " ", "0".repeat(63))) {
+            assertThatThrownBy(() -> importer.importFile(write("[" + withPhoto.replace(hash, invalid) + "]")))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessageNotContaining("outside.jpg");
+        }
+        var other = withPhoto.replace(hash, "0".repeat(64));
+        assertThatThrownBy(() -> importer.importFile(write("[" + withPhoto + "," + other + "]")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(importer.importFile(write("[" + other + "]"))).isEqualTo(new ImportResult(0, 1, 0));
+        assertThat(importer.importFile(write("[" + withPhoto.replace("\"" + hash + "\"", "null") + "]")))
+                .isEqualTo(new ImportResult(0, 1, 0));
+        var updated = items.findById(item.getId()).orElseThrow();
+        assertThat(updated.getImageSha256()).isNull();
+        assertThat(updated.getVersion()).isEqualTo(item.getVersion() + 2);
+    }
+
+    @Test
     void idempotentRefreshPreservesIdentityAndOnlyVersionsRealChanges() throws IOException {
         String portal = ROW.replace("POLICE", "PORTAL_INSTITUTION");
         String other = ROW.replace("\"01\"", "\"02\"");
