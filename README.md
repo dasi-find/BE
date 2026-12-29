@@ -71,6 +71,10 @@ AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001
 [`docs/integration/ai-analysis-api.md`](docs/integration/ai-analysis-api.md)를
 참고합니다. 경찰관서 일일 수집, 수색카드 등록·수정 후 자동 비교와 새 습득물 재매칭 방법은 [경찰 습득물 연동과 테스트](docs/integration/local-ai.md)에 정리했습니다.
 
+## 회원 탈퇴
+
+[회원 탈퇴 API와 삭제 범위](docs/integration/withdrawal.md)에 본인 확인, 전체 기기 세션 차단과 사진 삭제 재시도 경계를 정리했습니다. 현재 Flyway V13에서 동작합니다.
+
 ## 수색카드 사진 수정
 
 `PATCH /api/v1/search-cards/{searchCardId}`의 선택 필드 `imageIds`는 저장할 최종 사진 ID 목록입니다. 기존 요청과 같이 생략하거나 null을 보내면 기존 사진을 유지합니다. 빈 배열은 모든 사진을 제거합니다. 총 5장까지 기존 사진과 본인의 새 미연결 사진을 함께 보낼 수 있습니다. 중복 ID나 다른 카드의 사진은 허용하지 않습니다. 새 분석에도 같은 사진을 전달합니다. 저장이 완료되면 빠진 사진의 실제 파일은 삭제 대기 작업으로 정리합니다.

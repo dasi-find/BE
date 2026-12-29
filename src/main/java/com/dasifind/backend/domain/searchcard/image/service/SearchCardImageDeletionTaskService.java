@@ -45,9 +45,9 @@ public class SearchCardImageDeletionTaskService {
             repository.delete(task);
         } catch (RuntimeException exception) {
             log.error(
-                    "Failed to delete queued search card image taskId={}",
+                    "Failed to delete queued search card image taskId={} ({})",
                     task.getId(),
-                    exception
+                    exception.getClass().getSimpleName()
             );
         }
     }

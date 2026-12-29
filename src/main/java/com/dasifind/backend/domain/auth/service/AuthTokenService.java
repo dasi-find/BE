@@ -3,6 +3,7 @@ package com.dasifind.backend.domain.auth.service;
 import com.dasifind.backend.domain.auth.config.AuthTokenProperties;
 import com.dasifind.backend.domain.auth.model.IssuedTokens;
 import com.dasifind.backend.domain.auth.repository.RefreshTokenRepository;
+import com.dasifind.backend.domain.user.repository.UserRepository;
 import com.dasifind.backend.global.error.BusinessException;
 import com.dasifind.backend.global.error.ErrorCode;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
@@ -11,6 +12,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -29,20 +31,25 @@ public class AuthTokenService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final AuthTokenProperties properties;
     private final SecureRandom secureRandom;
+    private final UserRepository users;
 
     public AuthTokenService(
             JwtEncoder jwtEncoder,
             RefreshTokenRepository refreshTokenRepository,
             AuthTokenProperties properties,
-            SecureRandom secureRandom
+            SecureRandom secureRandom,
+            UserRepository users
     ) {
         this.jwtEncoder = jwtEncoder;
         this.refreshTokenRepository = refreshTokenRepository;
         this.properties = properties;
         this.secureRandom = secureRandom;
+        this.users = users;
     }
 
+    @Transactional
     public IssuedTokens issue(Long userId) {
+        lockAccount(userId);
         String accessToken = issueAccessToken(userId);
         String refreshToken = randomToken();
         refreshTokenRepository.save(hash(refreshToken), userId, properties.refreshTtl());
@@ -50,10 +57,12 @@ public class AuthTokenService {
         return issuedTokens(accessToken, refreshToken);
     }
 
+    @Transactional
     public IssuedTokens refresh(String currentRefreshToken) {
         String currentTokenHash = hash(currentRefreshToken);
         Long userId = refreshTokenRepository.findUserId(currentTokenHash)
                 .orElseThrow(() -> new BusinessException(ErrorCode.INVALID_TOKEN));
+        lockAccount(userId);
 
         String accessToken = issueAccessToken(userId);
         String newRefreshToken = randomToken();
@@ -78,6 +87,11 @@ public class AuthTokenService {
         if (!revoked) {
             throw new BusinessException(ErrorCode.INVALID_TOKEN);
         }
+    }
+
+    // This also covers a login that read the password just before account deletion.
+    private void lockAccount(Long userId) {
+        users.findByIdForUpdate(userId).orElseThrow(() -> new BusinessException(ErrorCode.INVALID_TOKEN));
     }
 
     private String issueAccessToken(Long userId) {

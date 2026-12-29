@@ -174,7 +174,8 @@ class EmailVerificationServiceTest {
 
         when(verificationRepository.findRequest(sendResponse.verificationId()))
                 .thenReturn(Optional.of(stateCaptor.getValue()));
-        when(verificationRepository.markConfirmed(sendResponse.verificationId(), Duration.ofMinutes(30)))
+        when(verificationRepository.confirmAndIssue(eq(sendResponse.verificationId()), anyString(),
+                eq("user@example.com"), anyString(), eq(Duration.ofMinutes(30))))
                 .thenReturn(true);
 
         EmailVerificationConfirmResDTO response = service.confirm(
@@ -184,12 +185,8 @@ class EmailVerificationServiceTest {
 
         assertThat(response.verificationToken()).startsWith("evt_");
         assertThat(response.verifiedEmail()).isEqualTo("user@example.com");
-        verify(verificationRepository).deleteRequest(sendResponse.verificationId());
-        verify(verificationRepository).saveToken(
-                response.verificationToken(),
-                "user@example.com",
-                Duration.ofMinutes(30)
-        );
+        verify(verificationRepository).confirmAndIssue(eq(sendResponse.verificationId()),
+                eq(response.verificationToken()), eq("user@example.com"), anyString(), eq(Duration.ofMinutes(30)));
     }
 
     @Test

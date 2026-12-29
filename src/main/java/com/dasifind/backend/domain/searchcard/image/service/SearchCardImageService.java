@@ -3,10 +3,13 @@ package com.dasifind.backend.domain.searchcard.image.service;
 import com.dasifind.backend.domain.searchcard.image.config.SearchCardImageProperties;
 import com.dasifind.backend.domain.searchcard.image.dto.response.SearchCardImageUploadResDTO;
 import com.dasifind.backend.domain.searchcard.image.entity.SearchCardImage;
+import com.dasifind.backend.domain.searchcard.image.entity.SearchCardImageDeletionTask;
 import com.dasifind.backend.domain.searchcard.image.model.DetectedImageFormat;
 import com.dasifind.backend.domain.searchcard.image.model.SearchCardImageType;
 import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageRepository;
+import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageDeletionTaskRepository;
 import com.dasifind.backend.domain.searchcard.image.storage.ImageStorage;
+import com.dasifind.backend.domain.searchcard.service.SearchCardWriteGuard;
 import com.dasifind.backend.domain.user.repository.UserRepository;
 import com.dasifind.backend.global.error.BusinessException;
 import com.dasifind.backend.global.error.ErrorCode;
@@ -28,19 +31,25 @@ public class SearchCardImageService {
     private final ImageStorage imageStorage;
     private final ImageFormatDetector imageFormatDetector;
     private final SearchCardImageProperties properties;
+    private final SearchCardWriteGuard writes;
+    private final SearchCardImageDeletionTaskRepository deletionTasks;
 
     public SearchCardImageService(
             SearchCardImageRepository searchCardImageRepository,
             UserRepository userRepository,
             ImageStorage imageStorage,
             ImageFormatDetector imageFormatDetector,
-            SearchCardImageProperties properties
+            SearchCardImageProperties properties,
+            SearchCardWriteGuard writes,
+            SearchCardImageDeletionTaskRepository deletionTasks
     ) {
         this.searchCardImageRepository = searchCardImageRepository;
         this.userRepository = userRepository;
         this.imageStorage = imageStorage;
         this.imageFormatDetector = imageFormatDetector;
         this.properties = properties;
+        this.writes = writes;
+        this.deletionTasks = deletionTasks;
     }
 
     public SearchCardImageUploadResDTO upload(
@@ -120,11 +129,13 @@ public class SearchCardImageService {
 
     private SearchCardImage saveWithCompensation(SearchCardImage image, String storageKey) {
         try {
-            return searchCardImageRepository.saveAndFlush(image);
+            return writes.saveForCurrentUser(image.getUserId(), () -> searchCardImageRepository.saveAndFlush(image));
         } catch (RuntimeException saveException) {
             try {
                 imageStorage.delete(storageKey);
             } catch (RuntimeException deleteException) {
+                // The failed save transaction has already ended, so this queue entry can commit.
+                deletionTasks.saveAndFlush(SearchCardImageDeletionTask.create(storageKey));
                 saveException.addSuppressed(deleteException);
             }
             throw saveException;

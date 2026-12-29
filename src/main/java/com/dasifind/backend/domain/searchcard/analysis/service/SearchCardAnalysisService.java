@@ -11,6 +11,7 @@ import com.dasifind.backend.domain.searchcard.analysis.repository.SearchCardAnal
 import com.dasifind.backend.domain.searchcard.image.entity.SearchCardImage;
 import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageRepository;
 import com.dasifind.backend.domain.searchcard.image.storage.ImageStorage;
+import com.dasifind.backend.domain.searchcard.service.SearchCardWriteGuard;
 import com.dasifind.backend.domain.user.repository.UserRepository;
 import com.dasifind.backend.global.error.BusinessException;
 import com.dasifind.backend.global.error.ErrorCode;
@@ -27,19 +28,22 @@ public class SearchCardAnalysisService {
     private final UserRepository userRepository;
     private final ImageStorage imageStorage;
     private final AiAnalysisClient aiAnalysisClient;
+    private final SearchCardWriteGuard writes;
 
     public SearchCardAnalysisService(
             SearchCardAnalysisRepository searchCardAnalysisRepository,
             SearchCardImageRepository searchCardImageRepository,
             UserRepository userRepository,
             ImageStorage imageStorage,
-            AiAnalysisClient aiAnalysisClient
+            AiAnalysisClient aiAnalysisClient,
+            SearchCardWriteGuard writes
     ) {
         this.searchCardAnalysisRepository = searchCardAnalysisRepository;
         this.searchCardImageRepository = searchCardImageRepository;
         this.userRepository = userRepository;
         this.imageStorage = imageStorage;
         this.aiAnalysisClient = aiAnalysisClient;
+        this.writes = writes;
     }
 
     public SearchCardAnalysisResDTO analyze(Long userId, SearchCardAnalysisReqDTO request) {
@@ -53,7 +57,8 @@ public class SearchCardAnalysisService {
         validateResult(result);
 
         SearchCardAnalysis analysis = SearchCardAnalysis.create(userId, result);
-        return SearchCardAnalysisResDTO.from(searchCardAnalysisRepository.saveAndFlush(analysis));
+        return writes.saveForCurrentUser(userId, () ->
+                SearchCardAnalysisResDTO.from(searchCardAnalysisRepository.saveAndFlush(analysis)));
     }
 
     private void validateUser(Long userId) {

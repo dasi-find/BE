@@ -6,6 +6,9 @@ import com.dasifind.backend.domain.searchcard.image.entity.SearchCardImage;
 import com.dasifind.backend.domain.searchcard.image.model.SearchCardImageType;
 import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageRepository;
 import com.dasifind.backend.domain.searchcard.image.storage.ImageStorage;
+import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageDeletionTaskRepository;
+import com.dasifind.backend.domain.searchcard.service.SearchCardWriteGuard;
+import com.dasifind.backend.domain.user.entity.User;
 import com.dasifind.backend.domain.user.repository.UserRepository;
 import com.dasifind.backend.global.error.BusinessException;
 import com.dasifind.backend.global.error.ErrorCode;
@@ -45,6 +48,9 @@ class SearchCardImageServiceTest {
     @Mock
     private ImageStorage imageStorage;
 
+    @Mock
+    private SearchCardImageDeletionTaskRepository deletionTasks;
+
     private SearchCardImageService service;
 
     @BeforeEach
@@ -54,13 +60,16 @@ class SearchCardImageServiceTest {
                 userRepository,
                 imageStorage,
                 new ImageFormatDetector(),
-                new SearchCardImageProperties(DataSize.ofMegabytes(10), Duration.ofHours(24))
+                new SearchCardImageProperties(DataSize.ofMegabytes(10), Duration.ofHours(24)),
+                new SearchCardWriteGuard(userRepository),
+                deletionTasks
         );
     }
 
     @Test
     void 실제_이미지_형식을_감지해_S3와_DB에_저장한다() {
         byte[] png = pngContent();
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(org.mockito.Mockito.mock(User.class)));
         MockMultipartFile file = new MockMultipartFile("file", "fake.jpg", "text/plain", png);
         when(userRepository.existsById(7L)).thenReturn(true);
         when(imageStorage.createDownloadUrl(anyString())).thenReturn("https://presigned.example/image");
@@ -123,6 +132,7 @@ class SearchCardImageServiceTest {
         when(userRepository.existsById(7L)).thenReturn(true);
         when(imageStorage.createDownloadUrl(anyString())).thenReturn("https://presigned.example/image");
         RuntimeException saveFailure = new RuntimeException("save failed");
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(org.mockito.Mockito.mock(User.class)));
         when(searchCardImageRepository.saveAndFlush(any(SearchCardImage.class))).thenThrow(saveFailure);
 
         assertThatThrownBy(() -> service.upload(7L, file, SearchCardImageType.ACTUAL))

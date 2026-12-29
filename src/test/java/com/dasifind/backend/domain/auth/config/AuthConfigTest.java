@@ -1,5 +1,6 @@
 package com.dasifind.backend.domain.auth.config;
 
+import com.dasifind.backend.domain.user.repository.UserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -14,8 +15,11 @@ import java.time.Instant;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class AuthConfigTest {
+    private final UserRepository users = mock();
 
     @Test
     void HmacSHA256_JCA_키로_HS256_JWT를_서명한다() {
@@ -40,7 +44,8 @@ class AuthConfigTest {
     @Test
     void 서명_만료_발급자_액세스_토큰_유형과_사용자_아이디를_검증한다() {
         AuthTokenProperties properties = properties();
-        JwtDecoder decoder = new AuthConfig().jwtDecoder(properties);
+        when(users.existsById(7L)).thenReturn(true);
+        JwtDecoder decoder = new AuthConfig().jwtDecoder(properties, users);
 
         var jwt = decoder.decode(encode(properties, "dasifind", "7", "access"));
 
@@ -51,7 +56,7 @@ class AuthConfigTest {
     @Test
     void 발급자가_다른_토큰을_거절한다() {
         AuthTokenProperties properties = properties();
-        JwtDecoder decoder = new AuthConfig().jwtDecoder(properties);
+        JwtDecoder decoder = new AuthConfig().jwtDecoder(properties, users);
 
         assertThatThrownBy(() -> decoder.decode(encode(properties, "other", "7", "access")))
                 .isInstanceOf(JwtValidationException.class);
@@ -60,7 +65,7 @@ class AuthConfigTest {
     @Test
     void 액세스_토큰이_아닌_토큰을_거절한다() {
         AuthTokenProperties properties = properties();
-        JwtDecoder decoder = new AuthConfig().jwtDecoder(properties);
+        JwtDecoder decoder = new AuthConfig().jwtDecoder(properties, users);
 
         assertThatThrownBy(() -> decoder.decode(encode(properties, "dasifind", "7", "refresh")))
                 .isInstanceOf(JwtValidationException.class);
@@ -69,7 +74,7 @@ class AuthConfigTest {
     @Test
     void 사용자_아이디가_양의_정수가_아니면_거절한다() {
         AuthTokenProperties properties = properties();
-        JwtDecoder decoder = new AuthConfig().jwtDecoder(properties);
+        JwtDecoder decoder = new AuthConfig().jwtDecoder(properties, users);
 
         assertThatThrownBy(() -> decoder.decode(encode(properties, "dasifind", "invalid", "access")))
                 .isInstanceOf(JwtValidationException.class);

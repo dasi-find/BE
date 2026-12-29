@@ -4,6 +4,8 @@ import com.dasifind.backend.domain.auth.config.AuthTokenProperties;
 import com.dasifind.backend.domain.auth.config.RefreshTokenCookieSameSite;
 import com.dasifind.backend.domain.auth.model.IssuedTokens;
 import com.dasifind.backend.domain.auth.repository.RefreshTokenRepository;
+import com.dasifind.backend.domain.user.entity.User;
+import com.dasifind.backend.domain.user.repository.UserRepository;
 import com.dasifind.backend.global.error.BusinessException;
 import com.dasifind.backend.global.error.ErrorCode;
 import org.junit.jupiter.api.Test;
@@ -36,6 +38,13 @@ class AuthTokenServiceTest {
     @Mock
     private RefreshTokenRepository refreshTokenRepository;
 
+    @Mock
+    private UserRepository users;
+
+    private void activeUser() {
+        when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(User.create("active@example.org", "encoded", "테스트", false)));
+    }
+
     @Test
     void 액세스_토큰과_리프레시_토큰을_발급하고_리프레시_토큰은_해시로_저장한다() {
         AuthTokenProperties properties = new AuthTokenProperties(
@@ -56,9 +65,10 @@ class AuthTokenServiceTest {
                 jwtEncoder,
                 refreshTokenRepository,
                 properties,
-                new SecureRandom()
+                new SecureRandom(), users
         );
 
+        activeUser();
         IssuedTokens tokens = authTokenService.issue(7L);
 
         assertThat(tokens.accessToken()).isEqualTo("access-token");
@@ -88,7 +98,7 @@ class AuthTokenServiceTest {
                 jwtEncoder,
                 refreshTokenRepository,
                 properties,
-                new SecureRandom()
+                new SecureRandom(), users
         );
 
         authTokenService.revokeRefreshToken("refresh-token");
@@ -103,6 +113,7 @@ class AuthTokenServiceTest {
 
     @Test
     void 유효한_리프레시_토큰을_새_토큰으로_교체한다() {
+        activeUser();
         AuthTokenService authTokenService = authTokenService();
         Jwt jwt = Jwt.withTokenValue("new-access-token")
                 .header("alg", "HS256")
@@ -152,6 +163,7 @@ class AuthTokenServiceTest {
 
     @Test
     void 동일한_리프레시_토큰이_먼저_교체되면_재사용을_거절한다() {
+        activeUser();
         AuthTokenService authTokenService = authTokenService();
         Jwt jwt = Jwt.withTokenValue("unused-access-token")
                 .header("alg", "HS256")
@@ -170,6 +182,7 @@ class AuthTokenServiceTest {
 
     @Test
     void 액세스_토큰_발급이_실패하면_기존_리프레시_토큰을_교체하지_않는다() {
+        activeUser();
         AuthTokenService authTokenService = authTokenService();
         when(refreshTokenRepository.findUserId(anyString())).thenReturn(Optional.of(7L));
         when(jwtEncoder.encode(any())).thenThrow(new IllegalStateException("JWT encoder unavailable"));
@@ -216,6 +229,6 @@ class AuthTokenServiceTest {
                 true,
                 RefreshTokenCookieSameSite.LAX
         );
-        return new AuthTokenService(jwtEncoder, refreshTokenRepository, properties, new SecureRandom());
+        return new AuthTokenService(jwtEncoder, refreshTokenRepository, properties, new SecureRandom(), users);
     }
 }

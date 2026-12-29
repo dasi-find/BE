@@ -50,7 +50,8 @@ public class SearchCardCreateService {
 
     @Transactional
     public SearchCardCreateResDTO create(Long userId, SearchCardCreateReqDTO request) {
-        validateUser(userId);
+        // Acquire the account lock before the analysis and image locks, as in withdrawal.
+        userRepository.findByIdForUpdate(userId).orElseThrow(() -> new BusinessException(ErrorCode.INVALID_TOKEN));
         validateRequest(request);
         validateAnalysis(userId, request.analysisId());
 
@@ -76,12 +77,6 @@ public class SearchCardCreateService {
 
         matching.request(searchCard);
         return SearchCardCreateResDTO.from(searchCard);
-    }
-
-    private void validateUser(Long userId) {
-        if (!userRepository.existsById(userId)) {
-            throw new BusinessException(ErrorCode.INVALID_TOKEN);
-        }
     }
 
     private void validateAnalysis(Long userId, Long analysisId) {
