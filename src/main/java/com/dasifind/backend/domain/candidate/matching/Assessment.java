@@ -16,13 +16,18 @@ import java.util.List;
 
 record Assessment(CandidateScores scores, BigDecimal total, BigDecimal coverage) {
     static final String POLICY = "ranking-text-v1";
+    static final String PHOTO_POLICY = "ranking-photo-v1";
+
+    String policy() {
+        return scores.getImageScore() != null || scores.getImageTextScore() != null ? PHOTO_POLICY : POLICY;
+    }
 
     static Assessment of(RankingClient.Ranked ranked) {
         var raw = ranked.scores();
-        if (raw == null || raw.image() != null || raw.imageText() != null || raw.location() != null) {
+        if (raw == null || raw.location() != null) {
             throw new IllegalArgumentException("Scores without corresponding inputs");
         }
-        var scores = CandidateScores.of(null, raw.text(), null, raw.attribute(), raw.date(), null);
+        var scores = CandidateScores.of(raw.image(), raw.text(), raw.imageText(), raw.attribute(), raw.date(), null);
         var elements = ScoreElement.values();
         long count = Arrays.stream(elements).filter(element -> scores.valueOf(element) != null).count();
         if (count == 0) return new Assessment(scores, null, BigDecimal.ZERO);
@@ -34,6 +39,10 @@ record Assessment(CandidateScores scores, BigDecimal total, BigDecimal coverage)
 
     List<CandidateEvidence> evidence(SearchCard card, PoliceItem item) {
         var reasons = new ArrayList<CandidateEvidence>();
+        if (scores.getImageScore() != null && scores.getImageScore().compareTo(new BigDecimal("0.75")) >= 0) {
+            reasons.add(CandidateEvidence.of(EvidenceType.MATCH, ScoreElement.IMAGE,
+                    "두 사진에서 물건의 전체적인 모습이 비슷해요."));
+        }
         if (scores.getAttributeScore() != null) {
             var color = MatchingInputs.color(item.getColor());
             if (color != null && card.getColors().stream().map(MatchingInputs::color).anyMatch(color::equals)) {

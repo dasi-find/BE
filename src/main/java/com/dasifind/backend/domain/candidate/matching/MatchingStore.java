@@ -13,10 +13,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -29,6 +27,7 @@ class MatchingStore {
     private final PoliceShortlist shortlist;
     private final PoliceItemRepository items;
     private final CandidateRepository candidates;
+    private final RankingPhotos photos;
     private final CandidateAlerts alerts;
 
     record Batch(CardMatching.Requested key, String preprocessing, Map<Long, Long> versions,
@@ -58,26 +57,35 @@ class MatchingStore {
         var analysis = analyses.findById(key.analysisId()).orElse(null);
         if (analysis == null) return null;
         var request = new RankingClient.Request(MatchingInputs.search(card),
-                found.stream().map(MatchingInputs::found).toList(), TOP, Math.max(TOP, found.size()));
+                found.stream().map(MatchingInputs::found).toList(), TOP, Math.max(TOP, found.size()),
+                photos.snapshot(card, found));
         var versions = found.stream().collect(Collectors.toUnmodifiableMap(PoliceItem::getId, PoliceItem::getVersion));
         return new Batch(key, analysis.getModelVersion(), versions, request);
     }
 
     @Transactional
     public void apply(Batch batch, RankingClient.Response response) {
-        var changed = applyUpdates(batch, response);
-        finishUpdates(batch.key(), changed);
+        // Never consume an unfinished import's notices in a competing initial request.
+        var key = batch.key();
+        boolean defer = hasPending(key.cardId(), key.analysisId());
+        applyUpdates(batch, response);
+        if (!defer) finishUpdates(key.cardId());
     }
 
     @Transactional
-    public void finishUpdates(CardMatching.Requested key, Set<Long> changed) {
-        if (changed.isEmpty()) return;
-        var card = cards.findByIdForUpdate(key.cardId()).orElse(null);
-        if (key.current(card)) alerts.create(card, changed);
+    public void finishUpdates(long cardId) {
+        var card = cards.findByIdForUpdate(cardId).orElse(null);
+        if (card == null || !hasPending(cardId, card.getAnalysisId())) return;
+        if (card.isActiveAt(LocalDateTime.now())) alerts.create(card);
+        candidates.clearPendingNotices(cardId);
+    }
+
+    private boolean hasPending(long cardId, long analysisId) {
+        return candidates.existsBySearchCardIdAndAssessedAnalysisIdAndMatchNoticePendingTrue(cardId, analysisId);
     }
 
     @Transactional
-    public Set<Long> applyUpdates(Batch batch, RankingClient.Response response) {
+    public void applyUpdates(Batch batch, RankingClient.Response response) {
         var request = batch.request();
         if (response == null || !request.search().searchId().equals(response.searchId())
                 || response.modelVersion() == null || response.modelVersion().isBlank()
@@ -95,14 +103,13 @@ class MatchingStore {
         }
 
         var card = cards.findByIdForUpdate(batch.key().cardId()).orElse(null);
-        if (!batch.key().current(card)) return Set.of();
+        if (!batch.key().current(card)) return;
         var ids = batch.versions().keySet();
         var locked = items.findAllByIdInOrderByIdAsc(ids);
         Map<Long, Candidate> previous = candidates.findBySearchCardIdAndPoliceItemIdInOrderByIdAsc(card.getId(), ids)
                 .stream().collect(Collectors.toMap(c -> c.getPoliceItem().getId(), Function.identity()));
         var now = LocalDateTime.now();
-        if (!card.isActiveAt(now)) return Set.of();
-        var changed = new HashSet<Long>();
+        if (!card.isActiveAt(now)) return;
         // Page and exclude at read time so feedback can be undone and the next candidate can move up.
         for (var item : locked) {
             if (item.getVersion() != batch.versions().get(item.getId())) continue;
@@ -112,13 +119,12 @@ class MatchingStore {
             var existing = previous.get(item.getId());
             if (existing == null) {
                 existing = candidates.save(Candidate.create(card, item, score.scores(), score.total(), score.coverage(),
-                        response.modelVersion(), batch.preprocessing(), Assessment.POLICY, evidence, now));
+                        response.modelVersion(), batch.preprocessing(), score.policy(), evidence, now));
             } else {
                 existing.replaceAssessment(score.scores(), score.total(), score.coverage(),
-                        response.modelVersion(), batch.preprocessing(), Assessment.POLICY, evidence, now);
+                        response.modelVersion(), batch.preprocessing(), score.policy(), evidence, now);
             }
-            changed.add(existing.getId());
+            existing.deferNotice();
         }
-        return changed;
     }
 }

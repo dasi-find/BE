@@ -9,7 +9,8 @@ import java.time.LocalDate;
 import java.util.regex.Pattern;
 
 /** Only fields owned by DATA's list collector. A listing title is not a detailed description. */
-record FoundItemRow(Key key, String name, String category, String color, LocalDate date, String storage) {
+record FoundItemRow(Key key, String name, String category, String color, LocalDate date, String storage,
+                    boolean ownsPhoto, String digest) {
     record Key(PoliceItemSource source, String number, int sequence) {}
 
     // Same display masking as DATA/collectors/police_api.py.
@@ -34,14 +35,29 @@ record FoundItemRow(Key key, String name, String category, String color, LocalDa
         String rawDate = optional(row, "found_date", 10);
         LocalDate date = rawDate == null ? null : LocalDate.parse(rawDate);
         if (date != null && date.getYear() < 1000) throw new IllegalArgumentException("found_date");
+        JsonNode photo = row.get("image_sha256");
+        String digest = null;
+        if (photo != null && !photo.isNull()) {
+            if (!photo.isString() || !photo.stringValue().matches("[0-9a-f]{64}")) {
+                throw new IllegalArgumentException("image_sha256");
+            }
+            digest = photo.stringValue();
+        }
         return new FoundItemRow(new Key(source, number, sequence), name,
                 optional(row, "category", 100), optional(row, "color", 100),
-                date, optional(row, "storage_place", 200));
+                date, optional(row, "storage_place", 200), photo != null, digest);
     }
 
     static FoundItemRow from(PoliceItem item) {
         return new FoundItemRow(new Key(item.getSource(), item.getManagementNo(), item.getItemSequence()),
-                item.getItemName(), item.getCategory(), item.getColor(), item.getFoundDate(), item.getStoragePlace());
+                item.getItemName(), item.getCategory(), item.getColor(), item.getFoundDate(), item.getStoragePlace(),
+                true, item.getImageSha256());
+    }
+
+    // Legacy snapshots have no authority over a separately imported photo.
+    FoundItemRow resolvePhoto(PoliceItem current) {
+        return ownsPhoto ? this : new FoundItemRow(key, name, category, color, date, storage, true,
+                current == null ? null : current.getImageSha256());
     }
 
     PoliceItemDetails details(PoliceItem current) {

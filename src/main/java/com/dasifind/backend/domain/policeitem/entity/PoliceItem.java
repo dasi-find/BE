@@ -39,6 +39,8 @@ public class PoliceItem {
     private String storagePlace;
     @Column(name = "image_url", length = 2048)
     private String imageUrl;
+    @Column(name = "image_sha256", length = 64)
+    private String imageSha256;
     @Column(name = "original_url", length = 2048)
     private String originalUrl;
     @Column(name = "created_at", nullable = false)
@@ -66,6 +68,13 @@ public class PoliceItem {
         item.createdAt = now;
         item.updateDetails(details, now);
         return item;
+    }
+
+    public void linkPhoto(String digest) {
+        if (digest != null && !digest.matches("[0-9a-f]{64}")) {
+            throw new IllegalArgumentException("Invalid photo digest");
+        }
+        imageSha256 = digest;
     }
 
     public void updateDetails(PoliceItemDetails details, LocalDateTime now) {

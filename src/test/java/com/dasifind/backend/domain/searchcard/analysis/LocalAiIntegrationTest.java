@@ -14,6 +14,8 @@ import com.dasifind.backend.domain.searchcard.dto.response.SearchCardCreateResDT
 import com.dasifind.backend.domain.searchcard.dto.response.SearchCardDetailResDTO;
 import com.dasifind.backend.domain.searchcard.dto.response.SearchCardListResDTO;
 import com.dasifind.backend.domain.searchcard.entity.SearchCard;
+import com.dasifind.backend.domain.searchcard.image.dto.response.SearchCardImageUploadResDTO;
+import com.dasifind.backend.domain.searchcard.image.storage.ImageStorage;
 import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
 import com.dasifind.backend.domain.user.entity.User;
 import com.dasifind.backend.domain.user.repository.UserRepository;
@@ -27,21 +29,31 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.request.AbstractMockHttpServletRequestBuilder;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -61,6 +73,13 @@ class LocalAiIntegrationTest {
     @Autowired UserRepository users;
     @Autowired SearchCardRepository cards;
     @Autowired PoliceItemRepository items;
+    @MockitoBean ImageStorage storage;
+    @TempDir static Path photoDir;
+
+    @DynamicPropertySource
+    static void configurePhotos(DynamicPropertyRegistry properties) {
+        properties.add("app.matching.photo-directory", () -> photoDir.toString());
+    }
 
     private Long ownerId;
 
@@ -87,12 +106,13 @@ class LocalAiIntegrationTest {
         assertThat(detail.analysis().features()).containsExactly("가죽 지갑 앞면에 은색 로고");
     }
 
-    private SearchCard createReviewedCard() throws Exception {
+    private SearchCard createReviewedCard(Long... photoIds) throws Exception {
         var draft = mapper.createObjectNode();
         draft.put("category", "WALLET").put("itemName", "카드지갑")
                 .put("featureDescription", "가죽 지갑 앞면에 은색 로고").put("lostDate", "2025-08-17");
         draft.putArray("color").add("파랑");
-        draft.putArray("imageIds");
+        var images = draft.putArray("imageIds");
+        for (Long photoId : photoIds) images.add(photoId);
         draft.putObject("lostLocation").put("placeName", "판교역").put("address", "경기도 성남시 분당구")
                 .put("latitude", 37.3947).put("longitude", 127.1112);
         var analysis = result(post("/api/v1/search-card-analyses").contentType(MediaType.APPLICATION_JSON)
@@ -109,6 +129,55 @@ class LocalAiIntegrationTest {
         var created = result(post("/api/v1/search-cards").contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsBytes(draft)), SearchCardCreateResDTO.class);
         return cards.findById(created.searchCardId()).orElseThrow();
+    }
+
+    @Test
+    void photoUploadThroughLocalModelPersistsScoresAndReassessesOnPhotoRemoval() throws Exception {
+        var image = new java.awt.image.BufferedImage(160, 120, java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        graphics.setColor(java.awt.Color.WHITE);
+        graphics.fillRect(0, 0, 160, 120);
+        graphics.setColor(new java.awt.Color(22, 40, 75));
+        graphics.fillRoundRect(28, 28, 105, 64, 8, 8);
+        graphics.dispose();
+        var stream = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "jpg", stream);
+        byte[] jpeg = stream.toByteArray();
+        when(storage.createDownloadUrl(anyString())).thenReturn("https://example.org/test.jpg");
+        when(storage.read(anyString(), anyInt())).thenReturn(jpeg);
+        var file = new MockMultipartFile("file", "sample.jpg", "image/jpeg", jpeg);
+        var upload = result(multipart("/api/v1/search-card-images").file(file).param("imageType", "ACTUAL"),
+                SearchCardImageUploadResDTO.class);
+        var hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(jpeg));
+        Files.write(photoDir.resolve(hash + ".jpg"), jpeg);
+        var path = photoDir.resolve("police_items.json");
+        var row = """
+                [{"source":"POLICE","atc_id":"TEST-PHOTO","found_sequence":"1","item_name":"남색 카드지갑",
+                  "color":"남색","category":"지갑","found_date":"2025-08-18","image_sha256":"%s"}]
+                """.formatted(hash);
+        importer.importFile(Files.writeString(path, row));
+        var card = createReviewedCard(upload.imageId());
+        var id = await().atMost(java.time.Duration.ofSeconds(65)).until(
+                () -> result(get("/api/v1/search-cards/{id}/candidates", card.getId()), CandidateListResDTO.class),
+                list -> list.totalElements() == 1).content().getFirst().candidateId();
+        var detail = result(get("/api/v1/candidates/{id}", id), CandidateDetailResDTO.class);
+        assertThat(detail.scores().imageScore()).isGreaterThan(new java.math.BigDecimal("0.99"));
+        assertThat(detail.scores().imageTextScore()).isNotNull();
+        assertThat(detail.scores().textScore()).isPositive();
+        assertThat(detail.scorePolicyVersion()).isEqualTo("ranking-photo-v1");
+        assertThat(detail.policeItem().imageUrl()).isNull();
+        assertThat(detail.reasons()).contains("두 사진에서 물건의 전체적인 모습이 비슷해요.");
+        await().atMost(java.time.Duration.ofSeconds(5)).untilAsserted(() -> assertSingleNotice(id));
+        importer.importFile(Files.writeString(path, row.replace("\"" + hash + "\"", "null")));
+        await().atMost(java.time.Duration.ofSeconds(65)).untilAsserted(() -> {
+            var list = result(get("/api/v1/search-cards/{id}/candidates", card.getId()), CandidateListResDTO.class);
+            assertThat(list.content()).hasSize(1);
+            var updated = result(get("/api/v1/candidates/{id}", id), CandidateDetailResDTO.class);
+            assertThat(updated.scores().imageScore()).isNull();
+            assertThat(updated.scores().imageTextScore()).isNotNull();
+            assertThat(updated.scores().textScore()).isPositive();
+            assertSingleNotice(id);
+        });
     }
 
     @Test
@@ -183,7 +252,7 @@ class LocalAiIntegrationTest {
         return items.saveAndFlush(PoliceItem.create(PoliceItemSource.POLICE, number, 1, details, LocalDateTime.now()));
     }
 
-    private <T> T result(MockHttpServletRequestBuilder request, Class<T> type) throws Exception {
+    private <T> T result(AbstractMockHttpServletRequestBuilder<?> request, Class<T> type) throws Exception {
         var response = mvc.perform(request.with(jwt().jwt(j -> j.subject(ownerId.toString()).claim("tokenType", "access"))))
                 .andExpect(status().isOk()).andReturn().getResponse();
         return mapper.treeToValue(mapper.readTree(response.getContentAsByteArray()).required("result"), type);

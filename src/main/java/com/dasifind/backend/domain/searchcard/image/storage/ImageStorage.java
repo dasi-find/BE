@@ -6,5 +6,7 @@ public interface ImageStorage {
 
     String createDownloadUrl(String storageKey);
 
+    byte[] read(String storageKey, int maxBytes);
+
     void delete(String storageKey);
 }

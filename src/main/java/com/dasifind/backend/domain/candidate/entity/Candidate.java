@@ -56,6 +56,8 @@ public class Candidate {
     private LocalDateTime viewedAt;
     @Column(name = "notification_suppressed", nullable = false)
     private boolean notificationSuppressed;
+    @Column(name = "match_notice_pending", nullable = false)
+    private boolean matchNoticePending;
     @Column(name = "assessed_analysis_id")
     private Long assessedAnalysisId;
     @Column(name = "assessed_police_item_version")
@@ -118,6 +120,11 @@ public class Candidate {
         this.updatedAt = now;
         this.assessedAnalysisId = searchCard.getAnalysisId();
         this.assessedPoliceItemVersion = policeItem.getVersion();
+        this.matchNoticePending = false;
+    }
+
+    public void deferNotice() {
+        matchNoticePending = true;
     }
 
     public boolean isCurrentAssessment() {

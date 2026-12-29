@@ -29,7 +29,23 @@ class CandidateMySqlIntegrationTest extends CandidateStorageIntegrationTest {
     @Test
     void 전체_Flyway_마이그레이션과_JPA_검증을_통과한다() {
         assertThat(jdbc.queryForObject(
-                "select count(*) from flyway_schema_history where success = true", Integer.class)).isEqualTo(11);
+                "select count(*) from flyway_schema_history where success = true", Integer.class)).isEqualTo(13);
+    }
+
+    @Test
+    void 카드별_복구작업과_목록_재비교_작업을_구분하고_카드삭제시_정리한다() {
+        jdbc.update("insert into matching_task(search_card_id, analysis_id) values (?, ?)",
+                card.getId(), card.getAnalysisId());
+        jdbc.update("insert into matching_task(scan_since) values (current_timestamp(6))");
+        assertThatThrownBy(() -> jdbc.update(
+                "insert into matching_task(search_card_id, analysis_id, scan_since) values (?, ?, current_timestamp(6))",
+                card.getId(), card.getAnalysisId())).rootCause()
+                .isInstanceOfSatisfying(SQLException.class, ex -> assertThat(ex.getErrorCode()).isEqualTo(3819));
+        jdbc.update("delete from search_card where id=?", card.getId());
+        assertThat(jdbc.queryForObject("select count(*) from matching_task where search_card_id=?",
+                Integer.class, card.getId())).isZero();
+        assertThat(jdbc.queryForObject("select count(*) from matching_task where scan_since is not null",
+                Integer.class)).isPositive();
     }
 
     @ParameterizedTest

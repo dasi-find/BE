@@ -25,10 +25,16 @@ class PoliceRematchingTest {
                 .doThrow(new RejectedExecutionException())
                 .doAnswer(call -> tasks.add(call.getArgument(0))).when(worker).enqueue(any());
         var store = mock(MatchingStore.class);
-        var job = new PoliceRematching(ai, cards, worker, store);
+        var jobs = mock(MatchingTaskRepository.class);
+        var job = new PoliceRematching(ai, cards, worker, store, jobs);
         var startedAt = LocalDateTime.now();
+        var first = new MatchingTask(startedAt);
+        var second = new MatchingTask(startedAt.plusMinutes(1));
+        when(jobs.findByScanSinceIsNotNullOrderByIdAsc(any())).thenReturn(List.of(first))
+                .thenReturn(List.of(first, second));
         job.imported(new SnapshotImported(startedAt));
         tasks.removeFirst().run();
+        verify(jobs, never()).deleteByIdIn(any());
         job.imported(new SnapshotImported(startedAt.plusMinutes(1)));
         tasks.removeFirst().run();
         verify(store, times(2)).prepareUpdates(1L, 0L, startedAt);
