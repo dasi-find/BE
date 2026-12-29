@@ -13,6 +13,9 @@ import java.util.Optional;
 public interface SearchCardImageRepository extends JpaRepository<SearchCardImage, Long> {
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<SearchCardImage> findAllByUserIdOrderByIdAsc(Long userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<SearchCardImage> findByIdAndSearchCardIdIsNullAndCreatedAtBefore(Long id, LocalDateTime cutoff);
 
     List<SearchCardImage> findTop100BySearchCardIdIsNullAndCreatedAtBeforeOrderByIdAsc(

@@ -13,10 +13,27 @@ import java.util.Optional;
 @Repository
 public class RedisEmailVerificationRepository implements EmailVerificationRepository {
 
-    private static final String REQUEST_PREFIX = "auth:email-verification:request:";
-    private static final String COOLDOWN_PREFIX = "auth:email-verification:cooldown:";
-    private static final String CONFIRMED_PREFIX = "auth:email-verification:confirmed:";
-    private static final String TOKEN_PREFIX = "auth:email-verification:token:";
+    static final String REQUEST_PREFIX = "auth:email-verification:request:";
+    static final String COOLDOWN_PREFIX = "auth:email-verification:cooldown:";
+    static final String CONFIRMED_PREFIX = "auth:email-verification:confirmed:";
+    static final String TOKEN_PREFIX = "auth:email-verification:token:";
+    private static final DefaultRedisScript<Long> INCREMENT_SCRIPT = new DefaultRedisScript<>("""
+            if redis.call('HEXISTS', KEYS[1], 'email') == 0 then
+                return 0
+            end
+            return redis.call('HINCRBY', KEYS[1], 'attempts', 1)
+            """, Long.class);
+    private static final DefaultRedisScript<Long> CONFIRM_SCRIPT = new DefaultRedisScript<>("""
+            if redis.call('HGET', KEYS[1], 'email') ~= ARGV[1] then
+                return 0
+            end
+            if not redis.call('SET', KEYS[2], ARGV[2], 'PX', ARGV[3], 'NX') then
+                return 0
+            end
+            redis.call('SET', KEYS[3], ARGV[1], 'PX', ARGV[3])
+            redis.call('DEL', KEYS[1])
+            return 1
+            """, Long.class);
     private static final DefaultRedisScript<Long> CONSUME_TOKEN_SCRIPT = new DefaultRedisScript<>("""
             local value = redis.call('GET', KEYS[1])
             if not value or value ~= ARGV[1] then
@@ -71,8 +88,7 @@ public class RedisEmailVerificationRepository implements EmailVerificationReposi
 
     @Override
     public long incrementAttempts(String verificationId) {
-        Long attempts = redisTemplate.opsForHash()
-                .increment(REQUEST_PREFIX + verificationId, "attempts", 1);
+        Long attempts = redisTemplate.execute(INCREMENT_SCRIPT, List.of(REQUEST_PREFIX + verificationId));
         return attempts == null ? 0 : attempts;
     }
 
@@ -87,15 +103,13 @@ public class RedisEmailVerificationRepository implements EmailVerificationReposi
     }
 
     @Override
-    public boolean markConfirmed(String verificationId, Duration ttl) {
-        Boolean marked = redisTemplate.opsForValue()
-                .setIfAbsent(CONFIRMED_PREFIX + verificationId, "1", ttl);
-        return Boolean.TRUE.equals(marked);
-    }
-
-    @Override
-    public void saveToken(String verificationToken, String email, Duration ttl) {
-        redisTemplate.opsForValue().set(TOKEN_PREFIX + verificationToken, email, ttl);
+    public boolean confirmAndIssue(String verificationId, String verificationToken, String email,
+                                   String emailKey, Duration ttl) {
+        Long issued = redisTemplate.execute(CONFIRM_SCRIPT,
+                List.of(REQUEST_PREFIX + verificationId, CONFIRMED_PREFIX + verificationId,
+                        TOKEN_PREFIX + verificationToken),
+                email, emailKey, Long.toString(ttl.toMillis()));
+        return issued != null && issued == 1L;
     }
 
     @Override

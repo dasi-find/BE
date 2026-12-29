@@ -11,6 +11,8 @@ import java.util.Optional;
 
 public interface SearchCardAnalysisRepository extends JpaRepository<SearchCardAnalysis, Long> {
 
+    void deleteAllByUserId(Long userId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select analysis from SearchCardAnalysis analysis where analysis.id = :id")
     Optional<SearchCardAnalysis> findByIdForUpdate(@Param("id") Long id);

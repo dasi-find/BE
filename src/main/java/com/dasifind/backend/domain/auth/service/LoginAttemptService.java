@@ -39,7 +39,7 @@ public class LoginAttemptService {
         loginAttemptRepository.clear(emailKey(email));
     }
 
-    private String emailKey(String email) {
+    static String emailKey(String email) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(digest.digest(email.getBytes(StandardCharsets.UTF_8)));

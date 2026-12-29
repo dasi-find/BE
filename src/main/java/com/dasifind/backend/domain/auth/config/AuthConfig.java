@@ -1,5 +1,6 @@
 package com.dasifind.backend.domain.auth.config;
 
+import com.dasifind.backend.domain.user.repository.UserRepository;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -9,6 +10,7 @@ import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
@@ -49,7 +51,7 @@ public class AuthConfig {
     }
 
     @Bean
-    JwtDecoder jwtDecoder(AuthTokenProperties properties) {
+    JwtDecoder jwtDecoder(AuthTokenProperties properties, UserRepository users) {
         NimbusJwtDecoder jwtDecoder = NimbusJwtDecoder.withSecretKey(secretKey(properties))
                 .macAlgorithm(MacAlgorithm.HS256)
                 .build();
@@ -66,7 +68,16 @@ public class AuthConfig {
                 tokenTypeValidator,
                 subjectValidator
         ));
-        return jwtDecoder;
+        // Verify the signature and claims before querying a user supplied in a token.
+        return token -> {
+            Jwt jwt = jwtDecoder.decode(token);
+            try {
+                if (users.existsById(Long.valueOf(jwt.getSubject()))) return jwt;
+            } catch (NumberFormatException invalidSubject) {
+                throw new BadJwtException("Invalid subject");
+            }
+            throw new BadJwtException("Invalid account");
+        };
     }
 
     private SecretKeySpec secretKey(AuthTokenProperties properties) {

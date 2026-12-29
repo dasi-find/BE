@@ -99,13 +99,12 @@ public class EmailVerificationService {
             throw new BusinessException(errorCode);
         }
 
-        if (!verificationRepository.markConfirmed(verificationId, properties.tokenTtl())) {
-            throw new BusinessException(ErrorCode.DUPLICATE_REQUEST);
-        }
-
-        verificationRepository.deleteRequest(verificationId);
         String verificationToken = randomId("evt_");
-        verificationRepository.saveToken(verificationToken, state.email(), properties.tokenTtl());
+        if (!verificationRepository.confirmAndIssue(verificationId, verificationToken, state.email(),
+                hash(state.email()), properties.tokenTtl())) {
+            throw new BusinessException(verificationRepository.isConfirmed(verificationId)
+                    ? ErrorCode.DUPLICATE_REQUEST : ErrorCode.EMAIL_VERIFICATION_EXPIRED);
+        }
         return new EmailVerificationConfirmResDTO(verificationToken, state.email());
     }
 

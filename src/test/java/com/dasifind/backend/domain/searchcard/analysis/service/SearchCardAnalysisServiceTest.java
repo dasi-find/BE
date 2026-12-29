@@ -12,6 +12,8 @@ import com.dasifind.backend.domain.searchcard.image.entity.SearchCardImage;
 import com.dasifind.backend.domain.searchcard.image.model.SearchCardImageType;
 import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageRepository;
 import com.dasifind.backend.domain.searchcard.image.storage.ImageStorage;
+import com.dasifind.backend.domain.searchcard.service.SearchCardWriteGuard;
+import com.dasifind.backend.domain.user.entity.User;
 import com.dasifind.backend.domain.user.repository.UserRepository;
 import com.dasifind.backend.global.error.BusinessException;
 import com.dasifind.backend.global.error.ErrorCode;
@@ -60,7 +62,8 @@ class SearchCardAnalysisServiceTest {
                 imageRepository,
                 userRepository,
                 imageStorage,
-                aiAnalysisClient
+                aiAnalysisClient,
+                new SearchCardWriteGuard(userRepository)
         );
     }
 
@@ -68,6 +71,7 @@ class SearchCardAnalysisServiceTest {
     void 사진_없이_텍스트만_AI로_전달하고_결과를_저장한다() {
         SearchCardAnalysisReqDTO request = request(List.of());
         AiAnalysisClientResDTO aiResult = aiResult();
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(org.mockito.Mockito.mock(User.class)));
         when(userRepository.existsById(7L)).thenReturn(true);
         when(aiAnalysisClient.analyze(any())).thenReturn(aiResult);
         when(analysisRepository.saveAndFlush(any())).thenAnswer(invocation -> {
@@ -100,6 +104,7 @@ class SearchCardAnalysisServiceTest {
         ReflectionTestUtils.setField(image, "id", 501L);
         when(userRepository.existsById(7L)).thenReturn(true);
         when(imageRepository.findById(501L)).thenReturn(Optional.of(image));
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(org.mockito.Mockito.mock(User.class)));
         when(imageStorage.createDownloadUrl(image.getStorageKey()))
                 .thenReturn("https://presigned.example/wallet.png");
         when(aiAnalysisClient.analyze(any())).thenReturn(aiResult());

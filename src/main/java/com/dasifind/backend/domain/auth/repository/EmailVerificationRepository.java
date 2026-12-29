@@ -21,9 +21,7 @@ public interface EmailVerificationRepository {
 
     boolean isConfirmed(String verificationId);
 
-    boolean markConfirmed(String verificationId, Duration ttl);
-
-    void saveToken(String verificationToken, String email, Duration ttl);
+    boolean confirmAndIssue(String verificationId, String verificationToken, String email, String emailKey, Duration ttl);
 
     boolean matchesToken(String verificationToken, String email);
 

@@ -17,6 +17,9 @@ import java.time.LocalDateTime;
 
 public interface SearchCardRepository extends JpaRepository<SearchCard, Long> {
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    List<SearchCard> findAllByUserIdOrderByIdAsc(Long userId);
+
     @Query("""
             select card from SearchCard card
             where card.userId = :userId

@@ -12,7 +12,7 @@ import java.util.Optional;
 @Repository
 public class RedisRefreshTokenRepository implements RefreshTokenRepository {
 
-    private static final String KEY_PREFIX = "auth:refresh-token:";
+    static final String KEY_PREFIX = "auth:refresh-token:";
     private static final DefaultRedisScript<Long> ROTATE_SCRIPT = new DefaultRedisScript<>("""
             local userId = redis.call('GET', KEYS[1])
             if not userId then
