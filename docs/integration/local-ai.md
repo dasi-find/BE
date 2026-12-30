@@ -56,20 +56,31 @@ AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001 ./gradlew bootRun \
 
 ## 선택적으로 사진 비교 켜기
 
-사진 비교는 기본적으로 꺼져 있다. 본인이 관리하는 비공개 AI 서버에서만 켠다. DATA의 사진 수집은 일일 목록 저장과 분리되어 있다. 다음 명령은 **DATA**에서 기존 목록을 읽고 최대 30번 사진 서버에 요청한다. 별도 선별 목록이 있으면 `--selection data/selected.json`으로 대상을 제한한다. 실제 사진이 있는 폴더와 결과 JSON은 공개 저장소나 웹 정적 폴더에 넣지 않는다.
+사진 비교와 자동 수집은 기본적으로 꺼져 있다. 본인이 관리하는 비공개 AI 서버에서만 켠다. 위에서 준비한 목록을 그대로 사용한다. 사진과 JSON은 공개 저장소나 웹 정적 폴더에 넣지 않는다.
+
+**DATA**의 별도 터미널에서 실행한다. 처음에는 사진을 요청하지 않고 전체 목록과 기존 사진을 동기화한다. 네트워크 요청 없이 연결만 확인하려면 `--max-downloads 0`으로 실행한다.
 
 ```bash
 python3 -m pip install -r requirements-photos.txt
-python3 -m collectors.police_photos --input data/processed/police_items.json \
-  --output data/with_photos/police_items.json --max-downloads 30
+python3 -m collectors.police_photos --watch --selection data/selected.json --max-downloads 30
 ```
 
 사진을 지원하는 **AI** 버전을 먼저 준비한다. **BE**는 V13까지 적용한 로컬 DB로 다음과 같이 실행한다.
 
 ```bash
 AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001 ./gradlew bootRun \
-  --args='--spring.profiles.active=local --refind.police-items-file=../DATA/data/with_photos/police_items.json --app.matching.photo-directory=../DATA/data/with_photos/images --refind.watch-police-items'
+  --args='--spring.profiles.active=local --refind.police-items-file=../DATA/data/with_photos/police_items.json --app.matching.photo-directory=../DATA/data/with_photos/images --refind.photo-selection-file=../DATA/data/selected.json --refind.watch-police-items'
 ```
+
+1. BE는 1분마다 카드와 후보를 다시 확인한다. 새 습득물 목록을 반영하는 동안에는 전체 재매칭이 끝날 때까지 선별을 보류한다. 개별 카드 등록·수정 중에는 해당 카드만 기다린다.
+2. 활성 카드마다 현재 분석과 일치하는 양수 점수 후보 중 사진을 받을 수 있는 상위 5개를 고른다. 이미 받은 사진도 5개에 포함한다. 사용자가 제외한 후보와 분실일보다 먼저 습득한 물건은 건너뛴다. 습득일이 비어 있으면 비교 대상에 남긴다.
+3. 모든 카드의 1순위부터 차례로 모아 중복을 제거한다. `selected.json`에는 `source`, `atc_id`, `found_sequence`만 기록한다. 수색카드 정보, 사용자 식별자, 점수와 사진 주소는 담지 않는다.
+4. DATA는 1분마다 두 목록보다 새롭고 3분 이내에 갱신된 선별 파일을 확인한다. 자동 모드의 기본 한도는 출력 폴더별 한국 날짜 하루 30회다. 실패도 포함하며 재시작해도 유지하려면 `data/with_photos/photo-attempts.json`을 보존한다. 비어 있거나 오래된 선별 파일로는 새 요청을 보내지 않는다.
+5. 사진이 추가되면 BE가 같은 후보의 적합도와 추천 근거를 다시 계산한다. 사진이 도착하기 전에 글 기반 후보 알림이 먼저 갈 수 있다. 같은 후보의 점수가 바뀌어도 재알림하지 않는다. 사진을 받지 못하면 기존 정보로 비교한다.
+
+두 프로세스는 Ctrl+C로 종료한다. 일일 목록 수집은 별도다. 기존 사진만 사용하려면 BE에서 `--refind.photo-selection-file`을 생략하고 DATA의 사진 감시 프로세스를 실행하지 않는다.
+
+### 사진 처리 기준
 
 - `image_sha256`은 JPEG 바이트의 SHA-256 소문자 64자리다. 필드 생략 시 기존 사진을 유지하고 명시적인 null은 연결을 해제한다. 값이 바뀌면 습득물 버전이 바뀌고 활성 카드에 대해 다시 평가한다. 폴더 설정만 바꾸거나 파일만 복구하면 기존 평가를 자동으로 다시 계산하지 않는다.
 - BE는 카드에 연결된 본인 사진 중 실제 사진을 우선하고 없으면 참고 사진을 쓴다. 같은 유형에서는 등록 ID가 가장 작은 1장을 고른다. 카드 사진은 최대 10 MiB, 습득물은 파일명과 내용이 일치하는 최대 256 KiB JPEG만 사용한다. 개인 저장소 키나 로컬 경로를 순위 요청에 넣지 않는다.

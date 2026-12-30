@@ -1,6 +1,7 @@
 package com.dasifind.backend.domain.candidate.repository;
 
 import com.dasifind.backend.domain.candidate.entity.Candidate;
+import com.dasifind.backend.domain.policeitem.model.PoliceItemSource;
 import com.dasifind.backend.domain.searchcard.entity.SearchCard;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -17,6 +18,7 @@ import java.util.Optional;
 import java.util.Collection;
 import java.util.List;
 import java.time.LocalDateTime;
+import java.util.stream.Stream;
 
 public interface CandidateRepository extends JpaRepository<Candidate, Long> {
     String CURRENT = """
@@ -28,6 +30,31 @@ public interface CandidateRepository extends JpaRepository<Candidate, Long> {
     Optional<Candidate> findBySearchCardIdAndPoliceItemId(Long searchCardId, Long policeItemId);
 
     boolean existsBySearchCardIdAndAssessedAnalysisIdAndMatchNoticePendingTrue(Long cardId, Long analysisId);
+
+    interface PhotoCandidate {
+        Long getCardId();
+        PoliceItemSource getSource();
+        String getManagementNo();
+        int getItemSequence();
+    }
+
+    // Match the visible ranking, but never spend the photo budget on a partial comparison.
+    @Query("""
+            select c.searchCard.id as cardId, c.policeItem.source as source,
+                   c.policeItem.managementNo as managementNo, c.policeItem.itemSequence as itemSequence
+            from Candidate c
+            where c.searchCard.status = com.dasifind.backend.domain.searchcard.model.SearchCardStatus.ACTIVE
+              and c.searchCard.searchExpiresAt >= :now and c.totalScore > 0
+              and (c.policeItem.foundDate is null or c.policeItem.foundDate >= c.searchCard.lostDate)
+              and not exists (select t.id from MatchingTask t where t.scanSince is not null)
+              and not exists (select t.id from MatchingTask t where t.cardId = c.searchCard.id
+                  and t.analysisId = c.searchCard.analysisId)
+              and not exists (select p.id from Candidate p where p.searchCard = c.searchCard
+                  and p.assessedAnalysisId = c.searchCard.analysisId and p.matchNoticePending = true)
+            """ + " and " + CURRENT + " and " + INCLUDED
+            + " order by c.totalScore desc, case when c.policeItem.foundDate is null then 1 else 0 end,"
+            + " c.policeItem.foundDate desc, c.id asc")
+    Stream<PhotoCandidate> streamPhotoCandidates(@Param("now") LocalDateTime now);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("update Candidate c set c.matchNoticePending = false, c.version = c.version + 1 "
