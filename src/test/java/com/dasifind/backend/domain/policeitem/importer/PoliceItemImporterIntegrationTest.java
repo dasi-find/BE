@@ -34,6 +34,7 @@ class PoliceItemImporterIntegrationTest {
 
     @TempDir Path folder;
     @Autowired PoliceItemImporter importer;
+    @Autowired PhotoSelection photos;
     @Autowired PoliceItemImportRunner runner;
     @Autowired PoliceItemRepository items;
 
@@ -151,13 +152,13 @@ class PoliceItemImporterIntegrationTest {
     }
 
     @Test
-    void watchingRequiresAFileOptionButAllowsTheFirstSnapshotToArriveLater() {
+    void watchingRequiresAFileOptionButAllowsTheFirstSnapshotToArriveLater() throws IOException {
         assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments("--refind.watch-police-items")))
                 .isInstanceOf(IllegalArgumentException.class);
         var absent = folder.resolve("pending.json");
         assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments("--refind.police-items-file=" + absent)))
                 .isInstanceOf(IllegalArgumentException.class);
-        var active = new PoliceItemImportRunner(importer);
+        var active = new PoliceItemImportRunner(importer, photos);
         try {
             active.run(new DefaultApplicationArguments("--refind.police-items-file=" + absent,
                     "--refind.watch-police-items"));
@@ -169,7 +170,7 @@ class PoliceItemImporterIntegrationTest {
 
     @Test
     void watchesOnlyAtomicReplacementsAndRecoversFromInvalidSnapshots() throws IOException {
-        var active = new PoliceItemImportRunner(importer);
+        var active = new PoliceItemImportRunner(importer, photos);
         try {
             var path = folder.resolve("published.json");
             active.run(new DefaultApplicationArguments("--refind.police-items-file=" + path,

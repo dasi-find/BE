@@ -44,13 +44,21 @@ public class PoliceItemImporter {
 
     public record ImportResult(int inserted, int updated, int unchanged) {}
 
+    record ImportedSnapshot(ImportResult counts, Set<Key> photoKeys) {}
+
     public record SnapshotImported(LocalDateTime startedAt) {}
 
     @Transactional
     public ImportResult importFile(Path path) {
+        return importSnapshot(path, false).counts();
+    }
+
+    @Transactional
+    ImportedSnapshot importSnapshot(Path path, boolean collectPhotoKeys) {
         if (!Files.isRegularFile(path)) throw new IllegalArgumentException("Expected a local police item file");
         var startedAt = LocalDateTime.now();
         var seen = new HashSet<Key>();
+        Set<Key> photoKeys = collectPhotoKeys ? new HashSet<>() : Set.of();
         var batch = new ArrayList<FoundItemRow>(BATCH_SIZE);
         var result = new ImportResult(0, 0, 0);
         int rowNumber = 0;
@@ -60,7 +68,14 @@ public class PoliceItemImporter {
                 rowNumber++;
                 if (parser.currentToken() != JsonToken.START_OBJECT) throw invalidRow(rowNumber);
                 try {
-                    batch.add(FoundItemRow.parse(reader.readTree(parser)));
+                    var json = reader.readTree(parser);
+                    var row = FoundItemRow.parse(json);
+                    batch.add(row);
+                    if (collectPhotoKeys && json.path("has_real_image").isBoolean()
+                            && json.get("has_real_image").booleanValue() && json.path("image_url").isString()
+                            && !json.get("image_url").stringValue().isBlank()) {
+                        photoKeys.add(row.key());
+                    }
                 } catch (JacksonException | IllegalArgumentException | DateTimeException invalid) {
                     throw invalidRow(rowNumber);
                 }
@@ -77,7 +92,7 @@ public class PoliceItemImporter {
         if (!batch.isEmpty()) result = apply(batch, seen, result);
         // Replaying the same file can also recover a comparison interrupted by a restart.
         events.publishEvent(new SnapshotImported(startedAt));
-        return result;
+        return new ImportedSnapshot(result, photoKeys);
     }
 
     private ImportResult apply(List<FoundItemRow> batch, Set<Key> seen, ImportResult previous) {
