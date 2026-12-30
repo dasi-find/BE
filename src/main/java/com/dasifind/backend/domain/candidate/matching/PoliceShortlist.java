@@ -59,7 +59,8 @@ class PoliceShortlist {
                 };
         Predicate familyHit = cb.or(families.stream().map(term -> cb.or(contains(category, term),
                 contains(name, term))).toArray(Predicate[]::new));
-        Predicate related = cb.or(nameHit, familyHit);
+        // Exclude ended records before either query applies its batch limit.
+        Predicate related = cb.and(cb.isFalse(item.get("custodyEnded")), cb.or(nameHit, familyHit));
         if (updates != null) {
             // Keyset pagination keeps later records reachable even if a result has no usable score.
             var current = query.subquery(Long.class);

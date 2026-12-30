@@ -65,7 +65,7 @@ python3 -m pip install -r requirements-photos.txt
 python3 -m collectors.police_photos --watch --selection data/selected.json --max-downloads 30
 ```
 
-사진을 지원하는 **AI** 버전을 먼저 준비한다. **BE**는 V13까지 적용한 로컬 DB로 다음과 같이 실행한다.
+사진을 지원하는 **AI** 버전을 먼저 준비한다. **BE**는 V14까지 적용한 로컬 DB로 다음과 같이 실행한다.
 
 ```bash
 AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001 ./gradlew bootRun \
@@ -87,6 +87,30 @@ AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001 ./gradlew bootRun \
 - 등록 전 입력 분석과 등록 후 순위 비교는 별도다. 순위 요청은 비교할 사진을 `imageBase64`로, 반대편 사진과 비교할 글을 `visualText`로 보낸다. 사진을 읽지 못하면 남은 정보로 비교한다. 두 사진이 있으면 사진끼리도 비교한다. 사진 항목 점수를 받은 후보의 `scorePolicyVersion`은 `ranking-photo-v1`이다. 사진 파일은 후보 상세의 공개 URL로 변환하지 않는다.
 - GPT Vision으로 사진을 보내는 단계는 서비스에 연결하지 않았다. 로컬 AI로 처리한다.
 
+## 습득물 보관 종료 반영하기
+
+선택 기능이다. 수색 중인 카드에서 유효한 후보를 모아 **BE**가 1분마다 확인 대상을 전달한다. 사진이 없거나 오늘 수집한 목록에 없는 후보도 포함한다. 사용자가 제외한 후보는 해당 카드에서 건너뛴다. 같은 습득물이 여러 카드에 있으면 한 번만 확인한다.
+
+**BE**에서 목록 감시를 시작한다. 아래 명령은 사진 수집 없이 실행하는 예다.
+
+```bash
+AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001 ./gradlew bootRun \
+  --args='--spring.profiles.active=local --refind.police-items-file=../DATA/data/processed/police_items.json --refind.watch-police-items --refind.custody-selection-file=../DATA/data/custody/selected.json --refind.custody-ended-file=../DATA/data/custody/ended.json'
+```
+
+**DATA**에서 기존 `DATA_GO_KR_PORTAL_KEY`와 출처별 상세 조회 권한을 사용한다. `--max-requests 0`이면 키 없이 파일 연결만 확인한다.
+
+```bash
+python3 -m collectors.police_custody --selection data/custody/selected.json \
+  --output data/custody/ended.json --max-requests 30 --watch
+```
+
+- 사진 비교와 함께 쓸 때는 위 사진용 BE 명령에 두 `--refind.custody-*` 인자를 추가해 서버 하나만 실행한다. DATA 사진 명령에는 `--custody-ended data/custody/ended.json`을 추가한다. 보관 조회 파일과 사진 선별 파일은 경로를 분리한다.
+- 선별 파일은 출처·관리번호·순번만 담은 배열이다. DATA는 유효한 선별 파일에서 기본 하루 30회까지 상세 조회하며, 기존 후보도 다시 확인한다. 사진 요청 한도와 별개다. 조회보다 후보 등록과 알림이 먼저 이뤄질 수 있다.
+- [경찰관서](https://www.data.go.kr/data/15058696/openapi.do)와 [포털기관](https://www.data.go.kr/data/15057670/openapi.do)의 단건 상세 응답에서 식별자가 일치하고 `csteSteNm`이 프로젝트에서 정한 명시적 종료 문구와 일치할 때만 DATA가 종료 파일에 누적한다. 이관, 보관기관 변경, 목록 누락, 조회 실패와 모르는 상태는 종료 근거로 쓰지 않는다.
+- 종료 파일은 `{"custody_ended":[{"source":"POLICE","atc_id":"EXAMPLE","found_sequence":"1"}]}` 형식이다. 별도 배열 파일을 잘못 지정하거나 잘못된 키가 하나라도 있으면 해당 파일을 반영하지 않는다. BE는 이 파일을 목록보다 먼저 확인하며, 새 목록이 없어도 적용한다. 수집 파일과 요청 기록은 비공개로 보존한다.
+- V14의 `police_item.custody_ended`가 참이면 후보 조회·신규 비교·사진 선별과 발송 대기 메일 대상에서 제외한다. 카드 상태와 기존 피드백, 중복 알림 방지 이력은 유지한다. 종료 기록은 기존 목록을 다시 읽거나 종료 파일이 비어도 자동으로 해제되지 않는다.
+
 ## 비교 기준과 동작 범위
 
 - 등록 시 `initialCandidateCount`는 저장 시점의 0이다. 수정 시 `rematchScheduled`는 AI 주소가 설정돼 비교를 요청했는지 나타낸다. 두 값 모두 최종 결과가 아니다.
@@ -94,7 +118,7 @@ AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001 ./gradlew bootRun \
 - BE는 텍스트, 분류·색상 등 속성과 날짜를 `POST /v1/rankings`에 보낸다. 사진 점수는 위 옵션을 켰을 때만 사용하며 위치 점수는 비워 둔다. 총점은 0~100점으로 환산하며 근거 충족도는 6개 항목 중 비교 가능한 항목의 비율이다. 점수는 유사도를 나타내며 최종 확인은 보관기관에서 진행한다.
 - AI 응답을 저장하기 전에 카드의 분석 ID, 활성 상태, 유효 기간과 습득물 버전을 다시 확인한다. 평가할 수 있는 후보를 저장하고 기본 5개씩 보여준다. 사용자가 제외한 후보는 재평가 후에도 제외되며 다음 순위가 올라온다.
 - 서버 한 대에서 한 번에 한 카드씩 처리한다. 일시적인 통신·서버·DB 오류는 한 번 재시도한다. 미완료 작업과 알림 대상은 V12부터 DB에 기록한다. [재시작과 작업 복구](matching-recovery.md)에서 다시 실행하는 조건을 확인한다.
-- 카드별 비교를 마치면 [후보 알림 조건](notification-api.md)을 확인한다. 보관 종료 반영과 두 출처의 최신 실데이터 확인은 후속 작업이다. 실제 방문 전 보관 상태를 확인한다.
+- 카드별 비교를 마치면 [후보 알림 조건](notification-api.md)을 확인한다. 두 출처의 최신 실데이터와 상태 표기는 인증키 확보 후 확인한다. 실제 방문 전 보관기관에 문의한다.
 
 ## 인증키 없이 로컬 연동 테스트하기
 

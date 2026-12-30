@@ -245,6 +245,33 @@ class CandidateApiIntegrationTest {
     }
 
     @Test
+    void 보관종료는_버전이_일치해도_목록과_순위에서_빼고_조회와_피드백을_거절한다() throws Exception {
+        Candidate ended = save("99", null);
+        Candidate available = save("80", null);
+        ended.getPoliceItem().endCustody();
+        items.flush();
+        // Even an assessment written against the ended version must never become visible.
+        ended.replaceAssessment(ended.getScores(), ended.getTotalScore(), ended.getEvidenceCoverage(),
+                "m", "p", "s", ended.getEvidence(), NOW.plusMinutes(1));
+        candidates.flush();
+        em.clear();
+        for (boolean includeExcluded : List.of(false, true)) {
+            var page = queries.list(owner.getId(), card.getId(), null, includeExcluded, 0, 1);
+            assertThat(page.totalElements()).isEqualTo(1);
+            assertThat(page.content()).singleElement().satisfies(row -> {
+                assertThat(row.candidateId()).isEqualTo(available.getId());
+                assertThat(row.rank()).isEqualTo(1);
+            });
+        }
+        for (String action : List.of("detail", "view", "feedback", "clear")) {
+            mvc.perform(auth(request(action, ended))).andExpect(status().isNotFound());
+        }
+        var retained = candidates.findById(ended.getId()).orElseThrow();
+        assertThat(retained.getFeedback()).isNull();
+        assertThat(retained.getViewedAt()).isNull();
+    }
+
+    @Test
     void 습득물_갱신전_평가와_버전없는_기존평가를_숨긴다() throws Exception {
         Candidate saved = save("82", null);
         saved.getPoliceItem().updateDetails(new PoliceItemDetails("변경", null, null, null, null,

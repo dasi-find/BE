@@ -10,12 +10,29 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.Optional;
 import java.util.Set;
 
 public interface NotificationRepository extends JpaRepository<Notification, Long> {
-    Page<Notification> findByUserId(Long userId, Pageable pageable);
-    Page<Notification> findByUserIdAndReadAtIsNull(Long userId, Pageable pageable);
-    long countByUserIdAndReadAtIsNull(Long userId);
+    // Keep the original notification for deduplication. Card and system notices have no candidate.
+    String VISIBLE = """
+            not exists (select c.id from Candidate c
+                        where c.id = n.candidate.id and c.policeItem.custodyEnded = true)
+            """;
+    String INBOX = "n.user.id = :userId and " + VISIBLE;
+    String UNREAD = INBOX + " and n.readAt is null";
+
+    @Query("select n from Notification n where " + INBOX)
+    Page<Notification> findByUserId(@Param("userId") Long userId, Pageable pageable);
+
+    @Query("select n from Notification n where " + UNREAD)
+    Page<Notification> findByUserIdAndReadAtIsNull(@Param("userId") Long userId, Pageable pageable);
+
+    @Query("select count(n) from Notification n where " + UNREAD)
+    long countByUserIdAndReadAtIsNull(@Param("userId") Long userId);
+
+    @Query("select n from Notification n where n.id = :id and " + VISIBLE)
+    Optional<Notification> findVisibleById(@Param("id") Long id);
 
     @Query("select n.candidate.id from Notification n where n.candidate.id in :ids")
     Set<Long> findNotifiedCandidateIds(@Param("ids") Collection<Long> ids);
@@ -24,10 +41,10 @@ public interface NotificationRepository extends JpaRepository<Notification, Long
     Set<Long> findNotifiedCardIds(Collection<Long> ids, NotificationType type);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update Notification n set n.readAt = :now where n.id = :id and n.user.id = :userId and n.readAt is null")
+    @Query("update Notification n set n.readAt = :now where n.id = :id and " + UNREAD)
     int markRead(@Param("userId") Long userId, @Param("id") Long id, @Param("now") LocalDateTime now);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query("update Notification n set n.readAt = :now where n.user.id = :userId and n.readAt is null")
+    @Query("update Notification n set n.readAt = :now where " + UNREAD)
     int markAllRead(@Param("userId") Long userId, @Param("now") LocalDateTime now);
 }

@@ -24,6 +24,7 @@ public interface CandidateRepository extends JpaRepository<Candidate, Long> {
     String CURRENT = """
             c.assessedAnalysisId = c.searchCard.analysisId
             and c.assessedPoliceItemVersion = c.policeItem.version
+            and c.policeItem.custodyEnded = false
             """;
     String INCLUDED = "(c.feedback is null or c.feedback <> com.dasifind.backend.domain.candidate.model.CandidateFeedback.NOT_MINE)";
 
@@ -31,11 +32,24 @@ public interface CandidateRepository extends JpaRepository<Candidate, Long> {
 
     boolean existsBySearchCardIdAndAssessedAnalysisIdAndMatchNoticePendingTrue(Long cardId, Long analysisId);
 
-    interface PhotoCandidate {
-        Long getCardId();
+    interface ItemIdentity {
         PoliceItemSource getSource();
         String getManagementNo();
         int getItemSequence();
+    }
+
+    // Custody checks also cover candidates without a picture or outside today's collection window.
+    @Query("""
+            select i.source as source, i.managementNo as managementNo, i.itemSequence as itemSequence
+            from Candidate c join c.policeItem i
+            where c.searchCard.status = com.dasifind.backend.domain.searchcard.model.SearchCardStatus.ACTIVE
+              and c.searchCard.searchExpiresAt >= :now and c.totalScore is not null
+            """ + " and " + CURRENT + " and " + INCLUDED
+            + " group by i.source, i.managementNo, i.itemSequence order by max(c.totalScore) desc, min(c.id)")
+    Stream<ItemIdentity> streamCustodyCandidates(@Param("now") LocalDateTime now);
+
+    interface PhotoCandidate extends ItemIdentity {
+        Long getCardId();
     }
 
     // Match the visible ranking, but never spend the photo budget on a partial comparison.

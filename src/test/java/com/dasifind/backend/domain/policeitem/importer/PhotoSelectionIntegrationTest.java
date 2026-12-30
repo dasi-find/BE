@@ -180,6 +180,39 @@ class PhotoSelectionIntegrationTest {
     }
 
     @Test
+    void checksCustodyWithoutPhotosOrCurrentListingAndStopsExportingEndedKeys() throws IOException {
+        Files.writeString(input(), "[" + row("POLICE", "1") + ","
+                + row("POLICE", "2").replace("true", "false") + ","
+                + row("PORTAL_INSTITUTION", "1") + "]");
+        var checks = dir.resolve("checks.json");
+        var ended = dir.resolve("ended.json");
+        runner.run(new DefaultApplicationArguments("--refind.police-items-file=" + input(),
+                "--refind.watch-police-items", "--refind.photo-selection-file=" + selected(),
+                "--refind.custody-selection-file=" + checks, "--refind.custody-ended-file=" + ended));
+        var active = card(1);
+        var first = scored(active, PoliceItemSource.POLICE, 1, 92);
+        scored(active, PoliceItemSource.POLICE, 2, 88);
+        scored(active, PoliceItemSource.PORTAL, 1, 95).updateFeedback(CandidateFeedback.NOT_MINE);
+        scored(card(1), PoliceItemSource.POLICE, 2, 83);
+        scored(card(32), PoliceItemSource.PORTAL, 1, 96);
+        refresh();
+        var keys = mapper.readTree("""
+                [{"source":"POLICE","atc_id":"F-1","found_sequence":"1"},
+                 {"source":"POLICE","atc_id":"F-1","found_sequence":"2"}]
+                """);
+        assertThat(mapper.readTree(checks)).isEqualTo(keys);
+        assertThat(mapper.readTree(selected())).hasSize(1);
+        Files.writeString(ended, "{\"custody_ended\":[" + keys.get(0) + "]}");
+        refresh();
+        assertThat(first.getPoliceItem().isCustodyEnded()).isTrue();
+        assertThat(active.getStatus()).isEqualTo(SearchCardStatus.ACTIVE);
+        assertThat(selected()).hasContent("[]");
+        Files.writeString(input(), "[]");
+        refresh();
+        assertThat(mapper.readTree(checks)).isEqualTo(mapper.readTree("[" + keys.get(1) + "]"));
+    }
+
+    @Test
     void rejectsUnsafeOutputAndStandaloneSelection() throws IOException {
         Files.writeString(input(), "[]");
         String source = "--refind.police-items-file=" + input();
@@ -193,6 +226,13 @@ class PhotoSelectionIntegrationTest {
                 selection + selected()))).isInstanceOf(IllegalArgumentException.class);
         assertThat(Files.readString(selected())).contains("item_name");
         assertThat(input()).hasContent("[]");
+        var check = "--refind.custody-selection-file=" + dir.resolve("same.json");
+        var ended = "--refind.custody-ended-file=" + dir.resolve("same.json");
+        assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments(source, "--refind.watch-police-items",
+                check, ended))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments(source, "--refind.watch-police-items",
+                check, selection + dir.resolve("same.json"), "--refind.custody-ended-file=" + dir.resolve("out.json"))))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     private Path input() { return dir.resolve("police_items.json"); }

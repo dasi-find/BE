@@ -178,6 +178,20 @@ class HomeApiIntegrationTest {
     }
 
     @Test
+    void 보관이_끝나면_다음_후보가_홈과_수색카드의_최고점수가_된다() throws Exception {
+        var card = card(owner, NOW);
+        var ended = save(card, "99", null);
+        var remaining = save(card, "82", null);
+        ended.getPoliceItem().endCustody();
+        items.flush();
+        em.clear();
+        var result = home.getHome(owner.getId());
+        assertThat(result.newCandidates()).extracting(row -> row.id()).containsExactly(remaining.getId());
+        assertThat(result.activeSearchCards().getFirst().bestCandidateScore()).isEqualByComparingTo("82");
+        assertSummaryEndpoints(card, 1, 82);
+    }
+
+    @Test
     void 미계산_제외_오래된_후보를_빼고_실제0점은_포함한다() throws Exception {
         SearchCard card = card(owner, NOW);
         Candidate zero = save(card, "0", null);

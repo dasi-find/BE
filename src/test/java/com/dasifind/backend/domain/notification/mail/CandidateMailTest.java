@@ -187,6 +187,26 @@ class CandidateMailTest {
     }
 
     @Test
+    void 대기중_보관이_끝난_후보는_메일에서_빼고_남은_후보가_없으면_건너뛴다() {
+        var ended = candidate(99);
+        var anotherEnded = candidate(98);
+        var kept = candidate(91);
+        Long skipped = tx.execute(status -> outbox.enqueue(request(ended)));
+        Long sent = tx.execute(status -> outbox.enqueue(request(anotherEnded, kept)));
+        tx.executeWithoutResult(status -> {
+            for (var entry : List.of(ended, anotherEnded)) {
+                candidates.findById(entry.candidateId()).orElseThrow().getPoliceItem().endCustody();
+            }
+        });
+        mailer.drain();
+        var message = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(smtp).send(message.capture());
+        assertThat(message.getValue().getText()).contains("91점").doesNotContain("99점", "98점");
+        assertThat(tasks.findById(skipped).orElseThrow().getStatus()).isEqualTo(CandidateMailTask.Status.SKIPPED);
+        assertThat(tasks.findById(sent).orElseThrow().getStatus()).isEqualTo(CandidateMailTask.Status.SENT);
+    }
+
+    @Test
     void 대기중_수신을_취소하면_복구할_때_발송하지_않는다() {
         var pending = request(candidate(92));
         Long id = tx.execute(status -> outbox.enqueue(pending));

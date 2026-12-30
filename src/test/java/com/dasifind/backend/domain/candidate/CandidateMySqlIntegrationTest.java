@@ -29,7 +29,7 @@ class CandidateMySqlIntegrationTest extends CandidateStorageIntegrationTest {
     @Test
     void 전체_Flyway_마이그레이션과_JPA_검증을_통과한다() {
         assertThat(jdbc.queryForObject(
-                "select count(*) from flyway_schema_history where success = true", Integer.class)).isEqualTo(13);
+                "select count(*) from flyway_schema_history where success = true", Integer.class)).isEqualTo(14);
     }
 
     @Test
@@ -79,6 +79,9 @@ class CandidateMySqlIntegrationTest extends CandidateStorageIntegrationTest {
         PoliceItem first = items.saveAndFlush(item(PoliceItemSource.POLICE, "F-1", 1));
         items.saveAndFlush(item(PoliceItemSource.POLICE, "f-1", 1));
         assertThat(items.count()).isEqualTo(2);
+        assertThat(first.isCustodyEnded()).isFalse();
+        assertThatThrownBy(() -> jdbc.update("update police_item set custody_ended=2 where id=?", first.getId()))
+                .rootCause().isInstanceOfSatisfying(SQLException.class, ex -> assertThat(ex.getErrorCode()).isEqualTo(3819));
         assertThatThrownBy(() -> jdbc.update("update police_item set source='UNKNOWN' where id=?", first.getId()))
                 .rootCause().isInstanceOfSatisfying(SQLException.class, ex -> assertThat(ex.getErrorCode()).isEqualTo(3819));
         assertThatThrownBy(() -> jdbc.update("update police_item set item_sequence=0 where id=?", first.getId()))

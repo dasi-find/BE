@@ -45,7 +45,7 @@ class NotificationApiMySqlIntegrationTest extends NotificationApiIntegrationTest
 
     @Test
     void 마이그레이션과_유형_참조제약을_검증한다() {
-        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success=true", Integer.class)).isEqualTo(13);
+        assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success=true", Integer.class)).isEqualTo(14);
         var system = system(owner, NOW);
         for (String assignment : java.util.List.of("type='UNKNOWN'", "type='NEW_CANDIDATE'")) {
             assertThatThrownBy(() -> jdbc.update("update notification set " + assignment + " where id=?", system.getId()))
