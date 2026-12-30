@@ -30,6 +30,7 @@ import org.springframework.mail.SimpleMailMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.client.ResourceAccessException;
 
@@ -138,9 +139,49 @@ class PoliceRematchingIntegrationTest {
         verify(client).rank(any());
     }
 
-    private void seed(SearchCard card, String number) {
+    private PoliceItem seed(SearchCard card, String number) {
         var details = new PoliceItemDetails(card.getItemName(), "기타", "검정", null, null, null, null, null, null);
-        items.saveAndFlush(PoliceItem.create(PoliceItemSource.POLICE, number, 1, details, LocalDateTime.now()));
+        return items.saveAndFlush(PoliceItem.create(PoliceItemSource.POLICE, number, 1, details, LocalDateTime.now()));
+    }
+
+    @Test
+    @Transactional
+    void excludesEndedItemsBeforeTheInitialAndIncrementalRankingLimits() {
+        var active = card("보관종료검증이어폰", 1);
+        var since = LocalDateTime.now().minusMinutes(1);
+        var details = new PoliceItemDetails(active.getItemName(), "기타", "검정", null, null, null, null, null, null);
+        var ended = IntStream.range(0, PoliceShortlist.LIMIT).mapToObj(i -> {
+            var item = PoliceItem.create(PoliceItemSource.POLICE, "ENDED" + i, 1, details, LocalDateTime.now());
+            item.endCustody();
+            return item;
+        }).toList();
+        items.saveAllAndFlush(ended);
+        var available = seed(active, "AVAILABLE");
+        var key = new CardMatching.Requested(active.getId(), active.getAnalysisId());
+        assertThat(store.prepare(key).versions()).containsOnlyKeys(available.getId());
+        assertThat(store.prepareUpdates(active.getId(), 0, since).versions()).containsOnlyKeys(available.getId());
+    }
+
+    @Test
+    @Transactional
+    void discardsLateRankingForEndedItemAndKeepsOtherResultsInTheBatch() {
+        var active = card("보관변경검증수첩", 1);
+        var since = LocalDateTime.now().minusMinutes(1);
+        var returned = seed(active, "RETURNED");
+        var available = seed(active, "REMAINING");
+        var key = new CardMatching.Requested(active.getId(), active.getAnalysisId());
+        var batch = store.prepare(key);
+        assertThat(batch.versions()).containsOnlyKeys(returned.getId(), available.getId());
+        returned.endCustody();
+        items.saveAndFlush(returned);
+
+        store.apply(batch, scored(batch.request(), "0.94"));
+        assertThat(candidates.findBySearchCardIdAndPoliceItemId(active.getId(), returned.getId())).isEmpty();
+        assertThat(visible(active)).singleElement()
+                .satisfies(c -> assertThat(c.getPoliceItem().getId()).isEqualTo(available.getId()));
+        assertThat(notifications.countByUserIdAndReadAtIsNull(userId)).isOne();
+        assertThat(store.prepare(key)).isNull();
+        assertThat(store.prepareUpdates(active.getId(), 0, since)).isNull();
     }
 
     @Test

@@ -48,7 +48,7 @@ public class NotificationService {
     @Transactional
     public NotificationReadResDTO read(Long userId, Long id) {
         validateUser(userId);
-        var notification = notifications.findById(id)
+        var notification = notifications.findVisibleById(id)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
         if (!notification.getUser().getId().equals(userId)) throw new BusinessException(ErrorCode.FORBIDDEN);
         notifications.markRead(userId, id, now());

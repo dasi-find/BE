@@ -11,13 +11,20 @@ import java.util.regex.Pattern;
 /** Only fields owned by DATA's list collector. A listing title is not a detailed description. */
 record FoundItemRow(Key key, String name, String category, String color, LocalDate date, String storage,
                     boolean ownsPhoto, String digest) {
-    record Key(PoliceItemSource source, String number, int sequence) {}
+    record Key(PoliceItemSource source, String number, int sequence) {
+        String dataSource() {
+            return switch (source) {
+                case POLICE -> "POLICE";
+                case PORTAL -> "PORTAL_INSTITUTION";
+            };
+        }
+    }
 
     // Same display masking as DATA/collectors/police_api.py.
     private static final Pattern PHONE = Pattern.compile("01[016789][- ]?[0-9]{3,4}[- ]?[0-9]{4}");
     private static final Pattern LONG_NUMBER = Pattern.compile("[0-9]{6,}");
 
-    static FoundItemRow parse(JsonNode row) {
+    static Key parseKey(JsonNode row) {
         PoliceItemSource source = switch (required(row, "source", 32)) {
             case "POLICE" -> PoliceItemSource.POLICE;
             case "PORTAL_INSTITUTION" -> PoliceItemSource.PORTAL;
@@ -29,6 +36,11 @@ record FoundItemRow(Key key, String name, String category, String color, LocalDa
         if (!rawSequence.matches("[0-9]+")) throw new IllegalArgumentException("found_sequence");
         int sequence = Integer.parseInt(rawSequence);
         if (sequence < 1) throw new IllegalArgumentException("found_sequence");
+        return new Key(source, number, sequence);
+    }
+
+    static FoundItemRow parse(JsonNode row) {
+        var key = parseKey(row);
         String name = required(row, "item_name", 200);
         name = LONG_NUMBER.matcher(PHONE.matcher(name).replaceAll("[PHONE]")).replaceAll("[NUMBER]");
         if (name.length() > 200) throw new IllegalArgumentException("item_name");
@@ -43,7 +55,7 @@ record FoundItemRow(Key key, String name, String category, String color, LocalDa
             }
             digest = photo.stringValue();
         }
-        return new FoundItemRow(new Key(source, number, sequence), name,
+        return new FoundItemRow(key, name,
                 optional(row, "category", 100), optional(row, "color", 100),
                 date, optional(row, "storage_place", 200), photo != null, digest);
     }

@@ -13,6 +13,9 @@ public interface PoliceItemRepository extends JpaRepository<PoliceItem, Long> {
     Optional<PoliceItem> findBySourceAndManagementNoAndItemSequence(
             PoliceItemSource source, String managementNo, int itemSequence);
 
+    List<PoliceItem> findBySourceInAndManagementNoInAndCustodyEndedFalse(
+            Collection<PoliceItemSource> sources, Collection<String> numbers);
+
     @Lock(LockModeType.PESSIMISTIC_READ)
     List<PoliceItem> findAllByIdInOrderByIdAsc(Collection<Long> ids);
 }

@@ -11,6 +11,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.ObjectReader;
 
@@ -50,11 +51,46 @@ public class PoliceItemImporter {
 
     @Transactional
     public ImportResult importFile(Path path) {
-        return importSnapshot(path, false).counts();
+        return importSnapshot(path, false, Set.of()).counts();
+    }
+
+    // The cumulative file is independent of the rolling list. Validate every key before changing any row.
+    @Transactional
+    Set<Key> importCustodyEnds(Path path) {
+        if (Files.isSymbolicLink(path) || !Files.isRegularFile(path)) {
+            throw new IllegalArgumentException("Expected a local custody file");
+        }
+        JsonNode root;
+        try (JsonParser parser = reader.createParser(path)) {
+            root = reader.with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(parser);
+        }
+        if (root == null || !root.isObject() || root.size() != 1 || !root.path("custody_ended").isArray()) {
+            throw new IllegalArgumentException("Expected confirmed custody ends");
+        }
+        var ended = new HashSet<Key>();
+        for (var row : root.get("custody_ended")) {
+            var key = FoundItemRow.parseKey(row);
+            if (row.size() != 3 || !key.number().equals(row.get("atc_id").stringValue())
+                    || !key.dataSource().equals(row.get("source").stringValue())
+                    || !row.get("found_sequence").stringValue().matches("[0-9]{1,10}") || !ended.add(key)) {
+                throw new IllegalArgumentException("Invalid or duplicate custody key");
+            }
+        }
+        var sources = ended.stream().map(Key::source).distinct().toList();
+        var numbers = ended.stream().map(Key::number).distinct().toList();
+        for (int i = 0; i < numbers.size(); i += BATCH_SIZE) {
+            var batch = items.findBySourceInAndManagementNoInAndCustodyEndedFalse(sources,
+                    numbers.subList(i, Math.min(numbers.size(), i + BATCH_SIZE)));
+            for (var item : batch) {
+                if (ended.contains(FoundItemRow.from(item).key())) item.endCustody();
+            }
+            items.flush();
+        }
+        return ended;
     }
 
     @Transactional
-    ImportedSnapshot importSnapshot(Path path, boolean collectPhotoKeys) {
+    ImportedSnapshot importSnapshot(Path path, boolean collectPhotoKeys, Set<Key> ended) {
         if (!Files.isRegularFile(path)) throw new IllegalArgumentException("Expected a local police item file");
         var startedAt = LocalDateTime.now();
         var seen = new HashSet<Key>();
@@ -80,7 +116,7 @@ public class PoliceItemImporter {
                     throw invalidRow(rowNumber);
                 }
                 if (batch.size() == BATCH_SIZE) {
-                    result = apply(batch, seen, result);
+                    result = apply(batch, seen, result, ended);
                     batch.clear();
                 }
             }
@@ -89,13 +125,13 @@ public class PoliceItemImporter {
             // Jackson diagnostics may include the original record or a local file path.
             throw new IllegalArgumentException("Cannot read police item JSON near row " + (rowNumber + 1));
         }
-        if (!batch.isEmpty()) result = apply(batch, seen, result);
+        if (!batch.isEmpty()) result = apply(batch, seen, result, ended);
         // Replaying the same file can also recover a comparison interrupted by a restart.
         events.publishEvent(new SnapshotImported(startedAt));
         return new ImportedSnapshot(result, photoKeys);
     }
 
-    private ImportResult apply(List<FoundItemRow> batch, Set<Key> seen, ImportResult previous) {
+    private ImportResult apply(List<FoundItemRow> batch, Set<Key> seen, ImportResult previous, Set<Key> ended) {
         var numbers = batch.stream().map(row -> row.key().number()).distinct().toList();
         var sources = batch.stream().map(row -> row.key().source()).distinct().toList();
         var existing = new HashMap<Key, PoliceItem>();
@@ -117,7 +153,8 @@ public class PoliceItemImporter {
                 existing.put(key, items.save(item));
                 inserted++;
             } else if (row.equals(FoundItemRow.from(current))) {
-                unchanged++;
+                if (!current.isCustodyEnded() && ended.contains(key)) updated++;
+                else unchanged++;
             } else if (!first) {
                 throw new IllegalArgumentException("Conflicting duplicate police item at row "
                         + (inserted + updated + unchanged + 1));
@@ -126,6 +163,7 @@ public class PoliceItemImporter {
                 current.linkPhoto(row.digest());
                 updated++;
             }
+            if (ended.contains(key)) existing.get(key).endCustody();
         }
         items.flush();
         existing.values().forEach(em::detach);

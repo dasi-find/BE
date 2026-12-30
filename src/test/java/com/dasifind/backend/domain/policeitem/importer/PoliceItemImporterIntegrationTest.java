@@ -34,7 +34,7 @@ class PoliceItemImporterIntegrationTest {
 
     @TempDir Path folder;
     @Autowired PoliceItemImporter importer;
-    @Autowired PhotoSelection photos;
+    @Autowired CandidateSelection candidates;
     @Autowired PoliceItemImportRunner runner;
     @Autowired PoliceItemRepository items;
 
@@ -158,7 +158,7 @@ class PoliceItemImporterIntegrationTest {
         var absent = folder.resolve("pending.json");
         assertThatThrownBy(() -> runner.run(new DefaultApplicationArguments("--refind.police-items-file=" + absent)))
                 .isInstanceOf(IllegalArgumentException.class);
-        var active = new PoliceItemImportRunner(importer, photos);
+        var active = new PoliceItemImportRunner(importer, candidates);
         try {
             active.run(new DefaultApplicationArguments("--refind.police-items-file=" + absent,
                     "--refind.watch-police-items"));
@@ -169,8 +169,91 @@ class PoliceItemImporterIntegrationTest {
     }
 
     @Test
+    void appliesOnlyConfirmedEndsToExactKeysAndNeverReopensFromListings() throws IOException {
+        var input = write("[" + ROW + "," + ROW.replace("POLICE", "PORTAL_INSTITUTION") + ","
+                + ROW.replace("\"01\"", "\"2\"") + "]");
+        var ended = folder.resolve("ended.json");
+        var active = new PoliceItemImportRunner(importer, candidates);
+        var key = "{\"source\":\"POLICE\",\"atc_id\":\"00abc\",\"found_sequence\":\"1\"}";
+        try {
+            active.run(new DefaultApplicationArguments("--refind.police-items-file=" + input,
+                    "--refind.watch-police-items", "--refind.custody-ended-file=" + ended));
+            var original = items.findBySourceAndManagementNoAndItemSequence(PoliceItemSource.POLICE,
+                    "00abc", 1).orElseThrow();
+            Files.delete(input);
+            for (String invalid : new String[]{"[" + key + "]", "{\"custody_ended\":[" + key + ",{}]}",
+                    "{\"custody_ended\":[" + key + "]} []", "{\"custody_ended\":[" + key + "," + key + "]}",
+                    "{\"custody_ended\":[" + key.replace("00abc", " 00abc ") + "]}"}) {
+                Files.writeString(ended, invalid);
+                active.refresh();
+                assertThat(items.findAll()).noneMatch(i -> i.isCustodyEnded());
+            }
+            var confirmation = "{\"custody_ended\":[" + key + "]}";
+            Files.writeString(ended, confirmation);
+            active.refresh();
+            var closed = items.findById(original.getId()).orElseThrow();
+            assertThat(closed.isCustodyEnded()).isTrue();
+            assertThat(items.findAll()).filteredOn(i -> i.isCustodyEnded()).hasSize(1);
+            assertThat(closed.getVersion()).isEqualTo(original.getVersion() + 1);
+            Files.writeString(ended, confirmation + "\n");
+            active.refresh();
+            assertThat(items.findById(original.getId()).orElseThrow().getVersion()).isEqualTo(closed.getVersion());
+            Files.writeString(ended, "{\"custody_ended\":[]}");
+            Files.writeString(input, "[" + ROW.replace("카드지갑", "다시 등록된 지갑") + "]");
+            active.refresh();
+            assertThat(items.findById(original.getId()).orElseThrow().isCustodyEnded()).isTrue();
+        } finally {
+            active.close();
+        }
+    }
+
+    @Test
+    void appliesEndOnFirstImportWhenTheConfirmationArrivesBeforeTheItem() throws IOException {
+        var ended = folder.resolve("ended.json");
+        Files.writeString(ended, """
+                {"custody_ended":[{"source":"POLICE","atc_id":"00abc","found_sequence":"1"}]}
+                """);
+        var input = folder.resolve("pending.json");
+        var active = new PoliceItemImportRunner(importer, candidates);
+        try {
+            active.run(new DefaultApplicationArguments("--refind.police-items-file=" + input,
+                    "--refind.watch-police-items", "--refind.custody-ended-file=" + ended));
+            assertThat(items.count()).isZero();
+            Files.writeString(input, "[" + ROW + "]");
+            active.refresh();
+            assertThat(items.findAll()).singleElement().satisfies(item -> assertThat(item.isCustodyEnded()).isTrue());
+        } finally {
+            active.close();
+        }
+    }
+
+    @Test
+    void retainsPreviouslyConfirmedKeysAcrossEmptyFilesAndConcurrentListingImports() throws IOException {
+        var ended = folder.resolve("ended.json");
+        Files.writeString(ended, """
+                {"custody_ended":[{"source":"POLICE","atc_id":"00abc","found_sequence":"1"}]}
+                """);
+        var active = new PoliceItemImportRunner(importer, candidates);
+        var input = folder.resolve("pending.json");
+        try {
+            active.run(new DefaultApplicationArguments("--refind.police-items-file=" + input,
+                    "--refind.watch-police-items", "--refind.custody-ended-file=" + ended));
+            importer.importFile(write("[" + ROW + "]"));
+            Files.writeString(ended, "{\"custody_ended\":[]}");
+            Files.writeString(input, "[" + ROW.replace("카드지갑", "지갑 수정") + "]");
+            active.refresh();
+            assertThat(items.findAll()).singleElement().satisfies(item -> {
+                assertThat(item.isCustodyEnded()).isTrue();
+                assertThat(item.getItemName()).isEqualTo("지갑 수정");
+            });
+        } finally {
+            active.close();
+        }
+    }
+
+    @Test
     void watchesOnlyAtomicReplacementsAndRecoversFromInvalidSnapshots() throws IOException {
-        var active = new PoliceItemImportRunner(importer, photos);
+        var active = new PoliceItemImportRunner(importer, candidates);
         try {
             var path = folder.resolve("published.json");
             active.run(new DefaultApplicationArguments("--refind.police-items-file=" + path,

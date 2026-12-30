@@ -112,7 +112,7 @@ class MatchingStore {
         if (!card.isActiveAt(now)) return;
         // Page and exclude at read time so feedback can be undone and the next candidate can move up.
         for (var item : locked) {
-            if (item.getVersion() != batch.versions().get(item.getId())) continue;
+            if (item.isCustodyEnded() || item.getVersion() != batch.versions().get(item.getId())) continue;
             var score = results.get(item.getId());
             if (score.total() == null) continue;
             var evidence = score.evidence(card, item);

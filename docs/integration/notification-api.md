@@ -36,6 +36,7 @@ Flyway V10에서 notification을 추가한다. user_id FK, 선택 candidate_id/s
 - referenceType/referenceId는 실제 FK 연결에서 도출한다. 임의 URL을 받아 저장하지 않는다.
 - 사용자/참조 후보/참조 카드 삭제 시 관련 알림은 FK CASCADE로 삭제한다. 카드 삭제는 후보를 거쳐 후보 알림까지 삭제한다. 시스템 알림과 다른 카드/사용자 알림은 유지된다.
 - 오래된 평가·제외된 후보의 과거 알림은 카드가 삭제되지 않았다면 기록으로 남는다. 이동 대상 상세가 404이면 FE는 현재 조회할 수 없음을 안내하고 목록으로 돌아갈 수 있어야 한다.
+- 보관 종료가 확인된 후보 알림은 중복 방지 이력만 유지한다. 알림 목록·미확인 수·전체 읽음에서 제외하고 단건 읽음은 404를 반환한다. 아직 발송 전인 메일은 후보를 다시 확인하며 대상이 전부 제외되면 건너뛴다. 이미 발송된 메일은 회수하지 않는다.
 - title은 1~200자, message는 1~2000자(공백만 있는 값 불가).
 - 사용자/생성시각 정렬 인덱스와 사용자/readAt 인덱스를 추가한다.
 
@@ -75,6 +76,6 @@ DASI_MYSQL_TEST_URL='jdbc:mysql://127.0.0.1:13316/candidate_test?serverTimezone=
   ./gradlew test --tests '*NotificationApiMySqlIntegrationTest' --no-daemon
 ```
 
-권한, 정렬·페이지·필터, 반복 읽음과 실제 변경 수, null 참조, 후보 읽음과의 독립성, 홈 집계, 삭제 연계, MySQL V1~V13 및 CHECK/FK 검증을 포함한다.
+권한, 정렬·페이지·필터, 반복 읽음과 실제 변경 수, null 참조, 후보 읽음과의 독립성, 홈 집계, 삭제 연계, MySQL V1~V14 및 CHECK/FK 검증을 포함한다.
 
 `CandidateMailTest`는 별도 계정 없이 모의 발송기와 루프백 SMTP 수신기를 사용한다. 실제 외부 메일함 도착은 별도 확인이 필요하다.

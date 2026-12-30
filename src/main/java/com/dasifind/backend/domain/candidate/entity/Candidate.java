@@ -128,7 +128,8 @@ public class Candidate {
     }
 
     public boolean isCurrentAssessment() {
-        return assessedAnalysisId != null && assessedAnalysisId.equals(searchCard.getAnalysisId())
+        return !policeItem.isCustodyEnded()
+                && assessedAnalysisId != null && assessedAnalysisId.equals(searchCard.getAnalysisId())
                 && assessedPoliceItemVersion != null && assessedPoliceItemVersion == policeItem.getVersion();
     }
 

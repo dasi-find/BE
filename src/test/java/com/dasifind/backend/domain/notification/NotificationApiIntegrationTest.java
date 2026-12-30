@@ -199,6 +199,36 @@ class NotificationApiIntegrationTest {
     }
 
     @Test
+    void 보관종료된_후보알림은_목록과_미확인수에서_빼고_중복방지_이력만_유지한다() throws Exception {
+        var ended = candidate();
+        var changed = candidate();
+        var hidden = notifications.saveAndFlush(Notification.forCandidate(owner, ended, "종료", "과거 후보", NOW));
+        var history = notifications.saveAndFlush(Notification.forCandidate(owner, changed, "수정", "과거 후보", NOW));
+        var expiring = notifications.saveAndFlush(Notification.forSearchCard(owner, ended.getSearchCard(),
+                NotificationType.SEARCH_EXPIRING, "만료 예정", "3일 뒤 종료됩니다", NOW));
+        var system = system(owner, NOW);
+        ended.getPoliceItem().endCustody();
+        changed.getPoliceItem().linkPhoto("ab".repeat(32));
+        items.flush();
+        em.clear();
+
+        for (boolean unreadOnly : List.of(false, true)) {
+            var page = service.list(owner.getId(), unreadOnly, 0, 3);
+            assertThat(page.totalElements()).isEqualTo(3);
+            assertThat(page.content()).extracting(row -> row.id())
+                    .containsExactly(system.getId(), expiring.getId(), history.getId());
+        }
+        assertCounts(3);
+        assertThat(service.readAll(owner.getId()).updatedCount()).isEqualTo(3);
+        assertCounts(0);
+        mvc.perform(post("/api/v1/notifications/" + hidden.getId() + "/read")
+                        .with(jwt().jwt(j -> j.subject(owner.getId().toString()))))
+                .andExpect(status().isNotFound());
+        assertThat(notifications.findById(hidden.getId()).orElseThrow().isRead()).isFalse();
+        assertThat(notifications.findNotifiedCandidateIds(List.of(ended.getId()))).containsExactly(ended.getId());
+    }
+
+    @Test
     void 후보확인은_알림읽음을_바꾸지_않는다() throws Exception {
         Candidate candidate = candidate();
         notifications.saveAndFlush(Notification.forCandidate(owner, candidate, "유사한 후보", "확인해 주세요", NOW));

@@ -41,6 +41,8 @@ public class PoliceItem {
     private String imageUrl;
     @Column(name = "image_sha256", length = 64)
     private String imageSha256;
+    @Column(name = "custody_ended", nullable = false)
+    private boolean custodyEnded;
     @Column(name = "original_url", length = 2048)
     private String originalUrl;
     @Column(name = "created_at", nullable = false)
@@ -75,6 +77,13 @@ public class PoliceItem {
             throw new IllegalArgumentException("Invalid photo digest");
         }
         imageSha256 = digest;
+    }
+
+    // List snapshots do not carry custody status and must never undo a confirmed end.
+    public void endCustody() {
+        if (custodyEnded) return;
+        custodyEnded = true;
+        updatedAt = LocalDateTime.now();
     }
 
     public void updateDetails(PoliceItemDetails details, LocalDateTime now) {
