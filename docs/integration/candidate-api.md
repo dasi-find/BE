@@ -1,6 +1,6 @@
-# 후보 조회·읽음·피드백 API (#63)
+# 후보 조회·읽음·피드백 API (#63, #93)
 
-기준: 2026-09-15 제출 기획서 및 자료실 API 상세명세 20~24. 갱신: 2026-09-29.
+2026-09-15 제출 기획서 및 자료실 API 상세명세 20~24를 바탕으로 후보 알림 링크 처리를 추가했다.
 
 ## 구현 경로
 
@@ -10,9 +10,22 @@
 | --- | --- | --- |
 | GET | /api/v1/search-cards/{searchCardId}/candidates | 목록·페이지·순위 |
 | GET | /api/v1/candidates/{candidateId} | 습득물·6개 점수·일치/충돌/부족 근거 |
+| GET | /api/v1/candidates/{candidateId}/context | 후보 링크의 수색카드 ID와 열람 가능 상태 |
 | POST | /api/v1/candidates/{candidateId}/view | 최초 viewedAt |
 | PUT | /api/v1/candidates/{candidateId}/feedback | feedback, isExcluded |
 | DELETE | /api/v1/candidates/{candidateId}/feedback | feedback=null, isExcluded=false |
+
+## 후보 알림 링크
+
+알림이나 이메일의 `/candidates/{candidateId}`를 열 때 기존 상세 조회부터 요청한다. 상세 조회에서 404가 나오면 `GET /api/v1/candidates/{candidateId}/context`로 이동할 수색카드를 확인한다. 이 API는 본인에게만 `result`에 `searchCardId`와 `status`를 반환한다. 습득물 정보나 점수는 포함하지 않으며 읽음·피드백을 변경하지 않는다.
+
+| status | 판단 기준 | 이동 안내 |
+| --- | --- | --- |
+| `CUSTODY_ENDED` | 보관 종료가 확인됐다. 평가 버전이 달라진 경우에도 이 상태가 우선한다. | 해당 수색카드의 최신 후보 목록 |
+| `OUTDATED` | 카드나 습득물이 변경되어 평가 버전이 다르거나 버전 기록이 없다. | 해당 수색카드의 최신 후보 목록 |
+| `AVAILABLE` | 재평가를 마치는 등 현재 상세를 조회할 수 있다. | 후보 상세 다시 확인 |
+
+카드나 후보가 삭제되면 `COMMON4041`, 타인 소유면 `COMMON4031`이며 두 경우 모두 `result`가 `null`이다. 카드 ID가 확인되지 않으면 내 수색카드로 안내한다. 보관 종료·이전 버전 후보의 상세 조회와 읽음·피드백 요청은 기존처럼 404를 반환한다.
 
 ## 목록과 순위
 

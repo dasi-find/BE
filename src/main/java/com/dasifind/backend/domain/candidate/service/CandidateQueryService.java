@@ -1,5 +1,6 @@
 package com.dasifind.backend.domain.candidate.service;
 
+import com.dasifind.backend.domain.candidate.dto.response.CandidateContextResDTO;
 import com.dasifind.backend.domain.candidate.dto.response.CandidateDetailResDTO;
 import com.dasifind.backend.domain.candidate.dto.response.CandidateListResDTO;
 import com.dasifind.backend.domain.candidate.entity.Candidate;
@@ -59,11 +60,21 @@ public class CandidateQueryService {
     }
 
     public CandidateDetailResDTO detail(Long userId, Long candidateId) {
-        validateUser(userId);
-        Candidate candidate = candidates.findWithItemsById(candidateId)
-                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+        Candidate candidate = findCandidate(userId, candidateId);
         validateAccess(userId, candidate);
         return CandidateDetailResDTO.from(candidate, rankOf(candidate));
+    }
+
+    public CandidateContextResDTO context(Long userId, Long candidateId) {
+        Candidate candidate = findCandidate(userId, candidateId);
+        validateOwner(userId, candidate);
+        return CandidateContextResDTO.from(candidate);
+    }
+
+    private Candidate findCandidate(Long userId, Long candidateId) {
+        validateUser(userId);
+        return candidates.findWithItemsById(candidateId)
+                .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
     }
 
     private Long rankOf(Candidate candidate) {
@@ -76,8 +87,12 @@ public class CandidateQueryService {
         if (!users.existsById(userId)) throw new BusinessException(ErrorCode.INVALID_TOKEN);
     }
 
-    static void validateAccess(Long userId, Candidate candidate) {
+    private static void validateOwner(Long userId, Candidate candidate) {
         if (!candidate.getSearchCard().getUserId().equals(userId)) throw new BusinessException(ErrorCode.FORBIDDEN);
+    }
+
+    static void validateAccess(Long userId, Candidate candidate) {
+        validateOwner(userId, candidate);
         if (!candidate.isCurrentAssessment()) throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
     }
 }
