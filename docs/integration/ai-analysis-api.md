@@ -1,9 +1,16 @@
-# AI 수색카드 분석 내부 API 계약
+# 수색카드 직접 입력과 AI 분석 계약
 
-BE와 AI 서버 사이에서 사용하는 내부 계약입니다. 외부 클라이언트는 이 API를
-직접 호출하지 않습니다.
+## 직접 입력
 
-## 역할 분리
+AI 분석을 건너뛰거나 분석 실패 후 직접 입력을 선택하면 FE는 인증된 `POST /api/v1/search-card-analyses/manual`을 호출합니다. 일반 분석 요청(`POST /api/v1/search-card-analyses`)과 같은 본문을 보냅니다. 색상은 `color`, 사진은 `imageIds`로 보내고 사진이 없으면 빈 배열을 사용합니다.
+
+BE는 동일한 입력 검증과 사진 소유권 확인을 거친 뒤 사진 URL을 만들거나 AI에 요청하지 않고 입력 내용을 저장합니다. 응답의 `result`는 일반 분석과 같은 구조이며 `modelVersion`은 `manual-v1`, `materials`는 빈 배열, `ocrText`는 `null`입니다. `features`는 아래 설명처럼 구분자 없이 이어 붙입니다.
+
+검토한 내용과 발급받은 `analysisId`를 기존 수색카드 등록·수정 요청에 보냅니다. 수정을 다시 할 때는 새 ID를 받습니다. 직접 입력한 카드도 저장 후 [후보 비교](matching-recovery.md#비교-상태) 대상입니다.
+
+## AI 분석 역할 분리
+
+아래는 BE와 AI 서버 사이의 내부 계약입니다. FE는 내부 API를 직접 호출하지 않습니다.
 
 - BE: 사용자 인증, 요청 검증, 이미지 소유권 확인, Presigned URL 생성, 결과 저장
 - AI: 입력 내용 정리, 재질 제안, 표준 분석 JSON 생성

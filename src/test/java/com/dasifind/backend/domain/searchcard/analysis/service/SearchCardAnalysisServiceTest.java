@@ -37,6 +37,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -125,6 +126,24 @@ class SearchCardAnalysisServiceTest {
     }
 
     @Test
+    void 직접_입력은_사진_소유권만_확인하고_다운로드_URL_생성이나_AI_호출을_하지_않는다() {
+        var image = SearchCardImage.create(7L, "search-card-images/7/wallet.png",
+                SearchCardImageType.ACTUAL, "image/png", 9);
+        when(userRepository.existsById(7L)).thenReturn(true);
+        when(imageRepository.findById(501L)).thenReturn(Optional.of(image));
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(org.mockito.Mockito.mock(User.class)));
+        when(analysisRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        var response = service.manual(7L, request(List.of(501L)));
+
+        assertThat(response.modelVersion()).isEqualTo("manual-v1");
+        assertThat(response.itemName()).isEqualTo("남색 카드지갑");
+        assertThat(response.colors()).containsExactly("NAVY");
+        verify(imageRepository).findById(501L);
+        verifyNoInteractions(aiAnalysisClient, imageStorage);
+    }
+
+    @Test
     void 타인_이미지는_AI로_전달하지_않는다() {
         SearchCardImage image = SearchCardImage.create(
                 8L,
@@ -183,7 +202,9 @@ class SearchCardAnalysisServiceTest {
                 "WALLET", "CARD_WALLET", null, null, List.of(), null, List.of(), "v1"
         ));
 
-        assertError(request(List.of()), ErrorCode.AI_ANALYSIS_FAILED);
+        assertThatThrownBy(() -> service.analyze(7L, request(List.of())))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(ErrorCode.AI_ANALYSIS_FAILED));
 
         verify(analysisRepository, never()).saveAndFlush(any());
     }
@@ -202,6 +223,10 @@ class SearchCardAnalysisServiceTest {
         assertThatThrownBy(() -> service.analyze(7L, request))
                 .isInstanceOfSatisfying(BusinessException.class, exception ->
                         assertThat(exception.getErrorCode()).isEqualTo(expectedErrorCode));
+        assertThatThrownBy(() -> service.manual(7L, request))
+                .isInstanceOfSatisfying(BusinessException.class, exception ->
+                        assertThat(exception.getErrorCode()).isEqualTo(expectedErrorCode));
+        verify(analysisRepository, never()).saveAndFlush(any());
     }
 
     private SearchCardAnalysisReqDTO request(List<Long> imageIds) {

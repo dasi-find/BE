@@ -42,6 +42,14 @@ public class SearchCardAnalysisController {
         return ApiResDTO.success(response);
     }
 
+    @PostMapping("/manual")
+    public ApiResDTO<SearchCardAnalysisResDTO> manual(
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody SearchCardAnalysisReqDTO request
+    ) {
+        return ApiResDTO.success(searchCardAnalysisService.manual(Long.valueOf(jwt.getSubject()), request));
+    }
+
     @GetMapping("/{analysisId}")
     public ApiResDTO<SearchCardAnalysisResDTO> get(
             @AuthenticationPrincipal Jwt jwt,

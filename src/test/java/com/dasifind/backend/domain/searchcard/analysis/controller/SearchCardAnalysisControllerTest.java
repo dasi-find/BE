@@ -6,6 +6,8 @@ import com.dasifind.backend.domain.searchcard.analysis.service.SearchCardAnalysi
 import com.dasifind.backend.global.error.BusinessException;
 import com.dasifind.backend.global.error.ErrorCode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -70,9 +72,10 @@ class SearchCardAnalysisControllerTest {
         verify(searchCardAnalysisService).analyze(eq(7L), any());
     }
 
-    @Test
-    void 필수값이_누락되면_잘못된_요청으로_응답한다() throws Exception {
-        mockMvc.perform(post("/api/v1/search-card-analyses")
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/v1/search-card-analyses", "/api/v1/search-card-analyses/manual"})
+    void 필수값이_누락되면_잘못된_요청으로_응답한다(String path) throws Exception {
+        mockMvc.perform(post(path)
                         .with(jwt().jwt(jwt -> jwt.subject("7").claim("tokenType", "access")))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
@@ -95,9 +98,10 @@ class SearchCardAnalysisControllerTest {
                 .andExpect(jsonPath("$.code").value("COMMON4001"));
     }
 
-    @Test
-    void AI_분석_요청은_인증이_필요하다() throws Exception {
-        mockMvc.perform(post("/api/v1/search-card-analyses")
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/v1/search-card-analyses", "/api/v1/search-card-analyses/manual"})
+    void 분석과_직접_입력은_인증이_필요하다(String path) throws Exception {
+        mockMvc.perform(post(path)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(validRequest()))
                 .andExpect(status().isUnauthorized())
