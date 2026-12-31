@@ -2,6 +2,7 @@ package com.dasifind.backend.domain.candidate.matching;
 
 import com.dasifind.backend.domain.policeitem.importer.PoliceItemImporter.SnapshotImported;
 import com.dasifind.backend.domain.searchcard.analysis.config.AiAnalysisProperties;
+import com.dasifind.backend.domain.searchcard.model.MatchingStatus.State;
 import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -34,6 +35,7 @@ class PoliceRematching {
     private LocalDateTime scanSince;
     private long afterCard;
     private long afterItem;
+    private CardMatching.Requested comparing;
     private boolean running;
     private boolean requested;
     private boolean retried;
@@ -41,7 +43,7 @@ class PoliceRematching {
 
     @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
     public void persist(SnapshotImported snapshot) {
-        if (ai.isConfigured()) tasks.save(new MatchingTask(snapshot.startedAt()));
+        tasks.save(new MatchingTask(snapshot.startedAt()));
     }
 
     @TransactionalEventListener
@@ -93,6 +95,20 @@ class PoliceRematching {
             long cardId = page.getFirst();
             var batch = store.prepareUpdates(cardId, afterItem, scanSince);
             if (batch != null) {
+                if (comparing != null && !comparing.equals(batch.key())) {
+                    // The card was edited between pages. A cursor from the old analysis could skip items.
+                    comparing = null;
+                    afterItem = 0;
+                    enqueue();
+                    return;
+                }
+                comparing = batch.key();
+                if (!store.markRefresh(comparing, State.RUNNING)) {
+                    comparing = null;
+                    afterItem = 0;
+                    enqueue();
+                    return;
+                }
                 store.applyUpdates(batch, matching.rank(batch));
                 afterItem = batch.versions().keySet().stream().mapToLong(Long::longValue).max().orElseThrow();
             }
@@ -113,6 +129,13 @@ class PoliceRematching {
                     finished(false);
                     return;
                 }
+                if (comparing != null) {
+                    try {
+                        store.markRefresh(comparing, State.FAILED);
+                    } catch (RuntimeException unavailable) {
+                        log.warn("Could not persist refresh failure, retaining scan for recovery");
+                    }
+                }
                 nextCard();
             }
         }
@@ -123,6 +146,7 @@ class PoliceRematching {
     private void nextCard() {
         afterCard = page.removeFirst();
         afterItem = 0;
+        comparing = null;
     }
 
     private synchronized void finished(boolean more) {
@@ -136,6 +160,7 @@ class PoliceRematching {
         scanIds = null;
         afterCard = 0;
         afterItem = 0;
+        comparing = null;
         retried = false;
         failed = false;
         requested = false;

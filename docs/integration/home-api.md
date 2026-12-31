@@ -1,6 +1,6 @@
 # 홈 요약 및 수색카드 후보 집계 (#65)
 
-갱신: 2026-09-29. 기존 API 명세의 필드는 유지하고 실제 후보 요약을 연결한다. DB schema/환경변수 변경 없음.
+홈의 `activeSearchCards` 각 항목과 수색카드 목록·상세는 [`matchingStatus`](matching-recovery.md#비교-상태)를 반환한다. 미확인 후보 수가 0이어도 읽은 후보가 있을 수 있다.
 
 ## GET /api/v1/home
 
@@ -19,7 +19,7 @@ Access Token 필수. 사용자 ID는 인증 토큰에서만 가져오며 비로�
 - 목록 bestCandidateScore: 카드의 유효 후보 중 최고 적합도.
 - 상세 candidateCount: 상위 5개 제한 전 유효 후보 전체 수. 확인한 후보도 포함한다.
 - 상세 bestCandidateScore: 목록과 같은 최고 적합도.
-- 유효 후보: 평가 당시 카드 분석 ID·습득물 버전이 현재 값과 같고, NOT_MINE이 아니며, totalScore가 null이 아닌 후보.
+- 유효 후보: 평가 당시 카드 분석 ID·습득물 버전이 현재 값과 같고, 보관 종료나 NOT_MINE으로 제외되지 않았으며, totalScore가 null이 아닌 후보.
 - 유효 후보가 없으면 count=0, score=null. 실제 0점이 있으면 count에 포함하고 score=0으로 구분한다.
 - NOT_MINE 선택/취소 및 입력 변경은 다음 조회에 반영된다. 과거 NOT_MINE으로 재알림만 금지된 복원 후보는 집계에 포함한다.
 - 종료/찾음/만료 카드도 기존 목록·상세에서는 후보 요약을 보존한다. 홈의 활성 필터와 혼동하지 않는다.

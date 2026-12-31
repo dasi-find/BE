@@ -6,8 +6,11 @@ import com.dasifind.backend.domain.policeitem.entity.PoliceItem;
 import com.dasifind.backend.domain.policeitem.repository.PoliceItemRepository;
 import com.dasifind.backend.domain.searchcard.analysis.repository.SearchCardAnalysisRepository;
 import com.dasifind.backend.domain.searchcard.entity.SearchCard;
+import com.dasifind.backend.domain.searchcard.model.MatchingStatus.State;
 import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.boot.context.event.ApplicationStartedEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,6 +32,43 @@ class MatchingStore {
     private final CandidateRepository candidates;
     private final RankingPhotos photos;
     private final CandidateAlerts alerts;
+    private final MatchingTaskRepository tasks;
+
+    @EventListener(ApplicationStartedEvent.class)
+    @Transactional
+    public void requeueInterrupted() {
+        cards.requeueInterruptedMatching();
+    }
+
+    // Each transition locks just the current analysis. Never keep a DB lock across the AI call.
+    @Transactional
+    public boolean startInitial(CardMatching.Requested key) {
+        var card = cards.findByIdForUpdate(key.cardId()).orElse(null);
+        if (!key.current(card)) return false;
+        card.markInitialMatch(State.RUNNING);
+        return true;
+    }
+
+    @Transactional
+    public void finishInitial(long taskId, CardMatching.Requested key) {
+        cards.findByIdForUpdate(key.cardId()).filter(key::current)
+                .ifPresent(card -> card.markInitialMatch(State.COMPLETED));
+        tasks.deleteById(taskId);
+    }
+
+    @Transactional
+    public void failInitial(CardMatching.Requested key) {
+        cards.findByIdForUpdate(key.cardId()).filter(key::current)
+                .ifPresent(card -> card.markInitialMatch(State.FAILED));
+    }
+
+    @Transactional
+    public boolean markRefresh(CardMatching.Requested key, State state) {
+        var card = cards.findByIdForUpdate(key.cardId()).orElse(null);
+        if (!key.current(card)) return false;
+        card.markRefreshMatch(state);
+        return true;
+    }
 
     record Batch(CardMatching.Requested key, String preprocessing, Map<Long, Long> versions,
                  RankingClient.Request request) {}
@@ -69,15 +109,23 @@ class MatchingStore {
         var key = batch.key();
         boolean defer = hasPending(key.cardId(), key.analysisId());
         applyUpdates(batch, response);
-        if (!defer) finishUpdates(key.cardId());
+        if (!defer) {
+            cards.findByIdForUpdate(key.cardId()).filter(key::current).ifPresent(this::finishNotices);
+        }
     }
 
     @Transactional
     public void finishUpdates(long cardId) {
-        var card = cards.findByIdForUpdate(cardId).orElse(null);
-        if (card == null || !hasPending(cardId, card.getAnalysisId())) return;
+        cards.findByIdForUpdate(cardId).ifPresent(card -> {
+            card.finishRefreshMatch();
+            finishNotices(card);
+        });
+    }
+
+    private void finishNotices(SearchCard card) {
+        if (!hasPending(card.getId(), card.getAnalysisId())) return;
         if (card.isActiveAt(LocalDateTime.now())) alerts.create(card);
-        candidates.clearPendingNotices(cardId);
+        candidates.clearPendingNotices(card.getId());
     }
 
     private boolean hasPending(long cardId, long analysisId) {

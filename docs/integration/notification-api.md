@@ -76,6 +76,6 @@ DASI_MYSQL_TEST_URL='jdbc:mysql://127.0.0.1:13316/candidate_test?serverTimezone=
   ./gradlew test --tests '*NotificationApiMySqlIntegrationTest' --no-daemon
 ```
 
-권한, 정렬·페이지·필터, 반복 읽음과 실제 변경 수, null 참조, 후보 읽음과의 독립성, 홈 집계, 삭제 연계, MySQL V1~V14 및 CHECK/FK 검증을 포함한다.
+권한, 정렬·페이지·필터, 반복 읽음과 실제 변경 수, null 참조, 후보 읽음과의 독립성, 홈 집계, 삭제 연계, MySQL V1~V15 및 CHECK/FK 검증을 포함한다.
 
 `CandidateMailTest`는 별도 계정 없이 모의 발송기와 루프백 SMTP 수신기를 사용한다. 실제 외부 메일함 도착은 별도 확인이 필요하다.

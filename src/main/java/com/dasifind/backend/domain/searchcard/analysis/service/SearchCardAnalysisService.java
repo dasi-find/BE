@@ -17,6 +17,7 @@ import com.dasifind.backend.global.error.BusinessException;
 import com.dasifind.backend.global.error.ErrorCode;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 
@@ -55,7 +56,42 @@ public class SearchCardAnalysisService {
                 .toList();
         AiAnalysisClientResDTO result = aiAnalysisClient.analyze(toClientRequest(request, images));
         validateResult(result);
+        return save(userId, result);
+    }
 
+    public SearchCardAnalysisResDTO manual(Long userId, SearchCardAnalysisReqDTO request) {
+        validateUser(userId);
+        validateRequest(request);
+        request.imageIds().forEach(imageId -> ownedImage(userId, imageId));
+
+        return save(userId, new AiAnalysisClientResDTO(
+                request.category().strip(),
+                request.itemName().strip(),
+                request.color().stream().map(String::strip).distinct().toList(),
+                normalizeNullable(request.brand()),
+                List.of(),
+                null,
+                manualFeatures(request.featureDescription()),
+                "manual-v1"
+        ));
+    }
+
+    // Match the text analyzer's 500-unit feature chunks, avoiding blank rows and split surrogate pairs.
+    private List<String> manualFeatures(String description) {
+        String text = description.strip().replaceAll("(?U)\\s{499,}", " ");
+        List<String> features = new ArrayList<>();
+        for (int start = 0; start < text.length();) {
+            int end = Math.min(start + 500, text.length());
+            if (end < text.length() && Character.isHighSurrogate(text.charAt(end - 1))) {
+                end--;
+            }
+            features.add(text.substring(start, end));
+            start = end;
+        }
+        return features;
+    }
+
+    private SearchCardAnalysisResDTO save(Long userId, AiAnalysisClientResDTO result) {
         SearchCardAnalysis analysis = SearchCardAnalysis.create(userId, result);
         return writes.saveForCurrentUser(userId, () ->
                 SearchCardAnalysisResDTO.from(searchCardAnalysisRepository.saveAndFlush(analysis)));
@@ -78,12 +114,17 @@ public class SearchCardAnalysisService {
         }
     }
 
-    private AiAnalysisClientReqDTO.Image resolveImage(Long userId, Long imageId) {
+    private SearchCardImage ownedImage(Long userId, Long imageId) {
         SearchCardImage image = searchCardImageRepository.findById(imageId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
         if (!image.getUserId().equals(userId)) {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
+        return image;
+    }
+
+    private AiAnalysisClientReqDTO.Image resolveImage(Long userId, Long imageId) {
+        SearchCardImage image = ownedImage(userId, imageId);
         return new AiAnalysisClientReqDTO.Image(
                 image.getId(),
                 imageStorage.createDownloadUrl(image.getStorageKey()),

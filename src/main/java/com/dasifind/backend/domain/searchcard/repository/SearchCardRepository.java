@@ -68,6 +68,16 @@ public interface SearchCardRepository extends JpaRepository<SearchCard, Long> {
             """)
     int expireDueCards(@Param("now") LocalDateTime now, @Param("ids") List<Long> ids);
 
+    // Single ranking worker per installation. A previous process cannot still own a running task.
+    @Modifying(clearAutomatically = true)
+    @Query(value = """
+            update search_card
+            set initial_match_state = case when initial_match_state = 'RUNNING' then 'QUEUED' else initial_match_state end,
+                refresh_match_state = case when refresh_match_state = 'RUNNING' then 'QUEUED' else refresh_match_state end
+            where initial_match_state = 'RUNNING' or refresh_match_state = 'RUNNING'
+            """, nativeQuery = true)
+    void requeueInterruptedMatching();
+
     boolean existsByAnalysisId(Long analysisId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

@@ -3,6 +3,7 @@ package com.dasifind.backend.domain.searchcard.dto.response;
 import com.dasifind.backend.domain.searchcard.analysis.entity.SearchCardAnalysis;
 import com.dasifind.backend.domain.searchcard.entity.LostLocation;
 import com.dasifind.backend.domain.searchcard.entity.SearchCard;
+import com.dasifind.backend.domain.searchcard.model.MatchingStatus;
 import com.dasifind.backend.domain.searchcard.model.SearchCardStatus;
 
 import java.math.BigDecimal;
@@ -28,7 +29,8 @@ public record SearchCardDetailResDTO(
         SearchCardStatus status,
         LocalDateTime searchExpiresAt,
         int candidateCount,
-        BigDecimal bestCandidateScore
+        BigDecimal bestCandidateScore,
+        MatchingStatus matchingStatus
 ) {
 
     public SearchCardDetailResDTO {
@@ -61,7 +63,8 @@ public record SearchCardDetailResDTO(
                 searchCard.getStatus(),
                 searchCard.getSearchExpiresAt(),
                 candidateCount,
-                bestCandidateScore
+                bestCandidateScore,
+                searchCard.matchingStatus(bestCandidateScore != null, LocalDateTime.now())
         );
     }
 }

@@ -1,5 +1,7 @@
 package com.dasifind.backend.domain.searchcard.entity;
 
+import com.dasifind.backend.domain.searchcard.model.MatchingStatus;
+import com.dasifind.backend.domain.searchcard.model.MatchingStatus.State;
 import com.dasifind.backend.domain.searchcard.model.SearchCardCloseReason;
 import com.dasifind.backend.domain.searchcard.model.SearchCardStatus;
 import jakarta.persistence.CollectionTable;
@@ -65,6 +67,14 @@ public class SearchCard {
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private SearchCardStatus status;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "initial_match_state", length = 16)
+    private State initialMatchState;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "refresh_match_state", length = 16)
+    private State refreshMatchState;
 
     @Column(name = "search_expires_at", nullable = false)
     private LocalDateTime searchExpiresAt;
@@ -182,6 +192,29 @@ public class SearchCard {
         this.lostStartTime = lostStartTime;
         this.lostEndTime = lostEndTime;
         this.updatedAt = now;
+    }
+
+    // Matching must not change updatedAt, which is used to select newly imported items.
+    public void queueMatching() {
+        initialMatchState = State.QUEUED;
+        refreshMatchState = null;
+    }
+
+    public void markInitialMatch(State state) {
+        initialMatchState = state;
+    }
+
+    public void markRefreshMatch(State state) {
+        refreshMatchState = state;
+    }
+
+    public void finishRefreshMatch() {
+        if (refreshMatchState != null) refreshMatchState = State.COMPLETED;
+    }
+
+    public MatchingStatus matchingStatus(boolean hasCandidates, LocalDateTime now) {
+        if (!isActiveAt(now)) return MatchingStatus.INACTIVE;
+        return MatchingStatus.of(initialMatchState, refreshMatchState, hasCandidates);
     }
 
     public boolean isActiveAt(LocalDateTime now) {

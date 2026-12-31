@@ -54,8 +54,11 @@ public class CardMatching {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public boolean request(SearchCard card) {
+        card.queueMatching();
+        var task = tasks.save(new MatchingTask(card));
+        // Keep the task even when no ranking endpoint is configured yet.
         if (!ai.isConfigured()) return false;
-        events.publishEvent(new Queued(tasks.save(new MatchingTask(card)).getId()));
+        events.publishEvent(new Queued(task.getId()));
         return true;
     }
 
@@ -93,19 +96,30 @@ public class CardMatching {
     private boolean submit(long id, boolean retry) {
         try {
             enqueue(() -> {
+                Requested key = null;
                 try {
                     var task = tasks.findById(id).orElse(null);
                     if (task == null) return;
-                    var batch = store.prepare(task.request());
-                    if (batch != null) store.apply(batch, rank(batch));
-                    // A crash before deletion is safe. prepare skips committed scores on replay.
-                    tasks.deleteById(id);
+                    key = task.request();
+                    if (store.startInitial(key)) {
+                        var batch = store.prepare(key);
+                        if (batch != null) store.apply(batch, rank(batch));
+                    }
+                    // A crash before completion is safe. prepare skips committed scores on replay.
+                    store.finishInitial(id, key);
                 } catch (RuntimeException failure) {
                     // Never log upstream bodies, the user's text, or credentials.
                     boolean temporary = isTemporary(failure);
                     log.warn("Candidate ranking failed for task {} ({}), retry={}", id,
                             failure.getClass().getSimpleName(), retry && temporary);
-                    if (retry && temporary) submit(id, false);
+                    if (retry && temporary && submit(id, false)) return;
+                    if (key != null) {
+                        try {
+                            store.failInitial(key);
+                        } catch (RuntimeException unavailable) {
+                            log.warn("Could not record ranking failure, retaining task {}", id);
+                        }
+                    }
                 }
             });
             return true;

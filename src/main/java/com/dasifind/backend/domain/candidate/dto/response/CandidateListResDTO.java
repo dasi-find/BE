@@ -3,12 +3,14 @@ package com.dasifind.backend.domain.candidate.dto.response;
 import com.dasifind.backend.domain.candidate.entity.Candidate;
 import com.dasifind.backend.domain.candidate.entity.CandidateEvidence;
 import com.dasifind.backend.domain.candidate.model.CandidateFeedback;
+import com.dasifind.backend.domain.searchcard.model.MatchingStatus;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
 public record CandidateListResDTO(
-        List<CandidateListItemResDTO> content, int page, int size, long totalElements, boolean hasNext
+        List<CandidateListItemResDTO> content, int page, int size, long totalElements, boolean hasNext,
+        MatchingStatus matchingStatus
 ) {
     public CandidateListResDTO {
         content = List.copyOf(content);

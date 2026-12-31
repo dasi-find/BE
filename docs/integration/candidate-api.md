@@ -23,6 +23,7 @@
 - rank는 해당 카드의 최신·점수 있음·비제외 후보 집합 전체에서 1부터 시작한다. 페이지를 바꾸거나 minScore를 적용해도 순번을 다시 1로 시작하지 않는다.
 - includeExcluded=true는 제외 후보도 함께 정렬한다. 제외 후보의 rank는 null이고 다른 후보의 순번을 차지하지 않는다.
 - totalElements/hasNext는 요청 필터를 적용한 목록 기준이다. 기본 화면은 최대 5개이며 추가 페이지 조회는 유지한다.
+- 목록 응답의 [`matchingStatus`](matching-recovery.md#비교-상태)는 필터와 페이지에 관계없이 카드의 기본 후보 목록을 기준으로 계산한다. 점수 필터로 결과가 비어도 기본 후보가 남아 있다면 `NO_CANDIDATES`로 바뀌지 않는다.
 - 상세의 미계산 후보는 totalScore와 rank가 null이다. 제외 후보의 상세도 열람할 수 있으나 rank는 null이다.
 - 조회만으로 읽음이나 피드백을 변경하지 않는다. isNew는 viewedAt이 없는지를 뜻한다.
 - 경찰 항목은 to-one fetch로, 추천 근거는 batch fetch로 로드한다. 컬렉션 fetch join으로 DB 페이지가 메모리 페이지로 바뀌는 것을 피한다. 순위 쿼리는 페이지의 첫 비제외 후보에서 한 번만 실행한다.
