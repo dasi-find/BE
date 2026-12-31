@@ -56,7 +56,7 @@ JWT_SECRET=replace-with-at-least-32-random-characters
 `.env`에 커밋하지 않습니다. 테스트에서는 S3 저장소를 모킹하므로 실제 AWS
 자격증명이 필요하지 않습니다.
 
-AI 전처리 서버는 BE와 별도 서비스로 운영합니다. BE는 사용자 입력을 검증하고
+AI 전처리 서버는 BE와 별도 서비스로 운영합니다. AI 분석을 선택하면 BE는 사용자 입력을 검증하고
 본인 소유 이미지의 Presigned URL을 만든 뒤 AI 서버에 JSON으로 전달합니다.
 등록 전 분석은 입력한 글에서 재질을 제안합니다. 등록 후 순위 비교에서는 [사진 비교 설정](docs/integration/local-ai.md#선택적으로-사진-비교-켜기)을 켜면 본인 사진과 검증한 습득물 사진도 사용할 수 있습니다.
 자동 선별을 함께 켜면 수색 중인 카드마다 사진이 있는 상위 후보 5개를 고릅니다. DATA는 기본 하루 30회 안에서 사진을 수집하고 BE는 사진이 추가된 후보를 다시 비교합니다.
@@ -68,15 +68,13 @@ AI 전처리 서버는 BE와 별도 서비스로 운영합니다. BE는 사용�
 AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001
 ```
 
-주소가 비어 있으면 서버는 정상 기동하지만 AI 분석 요청에는 `AI5031`을
-반환합니다. 사진은 선택 사항이며 사진 없이 분석할 때는 `imageIds`를 빈
-배열로 전달합니다. BE와 AI 사이의 요청·응답 형식은
-[`docs/integration/ai-analysis-api.md`](docs/integration/ai-analysis-api.md)를
-참고합니다. 경찰관서 일일 수집, 수색카드 등록·수정 후 자동 비교와 새 습득물 재매칭 방법은 [경찰 습득물 연동과 테스트](docs/integration/local-ai.md)에 정리했습니다.
+주소가 비어 있으면 AI 분석 요청은 `AI5031`을 반환합니다. 사용자가 [직접 입력](docs/integration/ai-analysis-api.md#직접-입력)을 선택하면 `POST /api/v1/search-card-analyses/manual`로 받은 `analysisId`로 수색카드를 등록·수정할 수 있습니다. 두 방식 모두 사진이 없으면 `imageIds`에 빈 배열을 보냅니다.
+
+카드를 저장하면 AI 연결 여부와 관계없이 비교 작업이 DB에 남습니다. 주소를 비워 뒀다면 위 설정을 적용하고 BE를 재시작하세요. 실제 진행 상황은 [`matchingStatus`](docs/integration/matching-recovery.md#비교-상태)로 확인합니다. 경찰관서 일일 수집과 새 습득물 재매칭 방법은 [경찰 습득물 연동과 테스트](docs/integration/local-ai.md)에 정리했습니다.
 
 ## 회원 탈퇴
 
-[회원 탈퇴 API와 삭제 범위](docs/integration/withdrawal.md)에 본인 확인, 전체 기기 세션 차단과 사진 삭제 재시도 경계를 정리했습니다. 현재 Flyway V14에서 동작합니다.
+[회원 탈퇴 API와 삭제 범위](docs/integration/withdrawal.md)에 본인 확인, 전체 기기 세션 차단과 사진 삭제 재시도 경계를 정리했습니다. 현재 Flyway V15에서 동작합니다.
 
 ## 수색카드 사진 수정
 

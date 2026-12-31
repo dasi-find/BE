@@ -10,6 +10,7 @@ import com.dasifind.backend.domain.searchcard.dto.response.SearchCardListItemRes
 import com.dasifind.backend.domain.searchcard.dto.response.SearchCardListResDTO;
 import com.dasifind.backend.domain.searchcard.dto.response.SearchCardUpdateResDTO;
 import com.dasifind.backend.domain.searchcard.image.model.SearchCardImageType;
+import com.dasifind.backend.domain.searchcard.model.MatchingStatus;
 import com.dasifind.backend.domain.searchcard.model.SearchCardStatus;
 import com.dasifind.backend.domain.searchcard.service.SearchCardCloseService;
 import com.dasifind.backend.domain.searchcard.service.SearchCardCreateService;
@@ -198,7 +199,8 @@ class SearchCardControllerTest {
                 .thenReturn(new SearchCardUpdateResDTO(
                         12L,
                         SearchCardStatus.ACTIVE,
-                        false
+                        false,
+                        MatchingStatus.QUEUED
                 ));
 
         mockMvc.perform(patch("/api/v1/search-cards/12")
@@ -292,7 +294,8 @@ class SearchCardControllerTest {
                 SearchCardStatus.ACTIVE,
                 LocalDateTime.of(2026, 9, 16, 23, 59, 59),
                 0,
-                null
+                null,
+                MatchingStatus.NO_CANDIDATES
         );
         when(searchCardDetailQueryService.getMySearchCard(7L, 12L)).thenReturn(response);
 
@@ -363,7 +366,8 @@ class SearchCardControllerTest {
                                 LocalDate.of(2026, 8, 17),
                                 "판교역 스타벅스",
                                 null,
-                                LocalDateTime.of(2026, 9, 16, 23, 59, 59)
+                                LocalDateTime.of(2026, 9, 16, 23, 59, 59),
+                                MatchingStatus.RUNNING
                         )),
                         0,
                         20,
@@ -450,7 +454,8 @@ class SearchCardControllerTest {
                         12L,
                         SearchCardStatus.ACTIVE,
                         LocalDateTime.of(2026, 9, 16, 23, 59, 59),
-                        0
+                        0,
+                        MatchingStatus.QUEUED
                 )
         );
 

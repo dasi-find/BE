@@ -38,8 +38,10 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import static com.dasifind.backend.domain.searchcard.model.MatchingStatus.*;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
@@ -66,6 +68,8 @@ class CardMatchingIntegrationTest {
     @Autowired CandidateInteractionService feedback;
     @Autowired NotificationRepository notifications;
     @Autowired MatchingStore store;
+    @Autowired CardMatching matching;
+    @Autowired MatchingTaskRepository tasks;
     @MockitoBean RankingClient client;
     private Long owner;
 
@@ -73,6 +77,49 @@ class CardMatchingIntegrationTest {
     void setUp() {
         owner = users.saveAndFlush(User.create(java.util.UUID.randomUUID() + "@example.org",
                 "encoded", "테스트", false)).getId();
+    }
+
+    @Test
+    void tracksFailureAndRecoverySeparatelyFromEmptyResultsAndUserFilters() throws InterruptedException {
+        seed("PROGRESS", "검증용텀블러", "기타");
+        var running = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(client.rank(any())).thenAnswer(call -> {
+            running.countDown();
+            release.await(8, TimeUnit.SECONDS);
+            throw new IllegalArgumentException("invalid reply");
+        });
+        var key = register("ETC", "검증용텀블러");
+        long id = key.cardId();
+        try {
+            assertThat(running.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(query.list(owner, id, null, false, 0, 5).matchingStatus()).isEqualTo(RUNNING);
+        } finally {
+            release.countDown();
+        }
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+                assertThat(query.list(owner, id, null, false, 0, 5).matchingStatus()).isEqualTo(FAILED));
+        assertThat(tasks.count()).isPositive();
+        doAnswer(call -> reply(call.getArgument(0))).when(client).rank(any());
+        matching.recover();
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+                assertThat(query.list(owner, id, null, false, 0, 5).matchingStatus()).isEqualTo(COMPLETED));
+        var filtered = query.list(owner, id, BigDecimal.valueOf(99), false, 0, 5);
+        assertThat(filtered.content()).isEmpty();
+        assertThat(filtered.matchingStatus()).isEqualTo(COMPLETED);
+        var top = query.list(owner, id, null, false, 0, 5).content().getFirst();
+        feedback.feedback(owner, top.candidateId(), CandidateFeedback.NOT_MINE);
+        assertThat(query.list(owner, id, null, true, 0, 5).matchingStatus()).isEqualTo(NO_CANDIDATES);
+        feedback.clearFeedback(owner, top.candidateId());
+        assertThat(query.list(owner, id, null, false, 0, 5).matchingStatus()).isEqualTo(COMPLETED);
+    }
+
+    @Test
+    void finishesWithNoCandidatesWhenNoRelatedItemsExist() {
+        var key = register("ETC", "해당없음플루트");
+        await().atMost(5, TimeUnit.SECONDS).untilAsserted(() ->
+                assertThat(query.list(owner, key.cardId(), null, false, 0, 5).matchingStatus()).isEqualTo(NO_CANDIDATES));
+        verifyNoInteractions(client);
     }
 
     @Test
@@ -95,6 +142,7 @@ class CardMatchingIntegrationTest {
         verify(client, times(2)).rank(any());
         var changed = update.update(owner, key.cardId(), edit(analysis(), "테스트헤드셋"));
         assertThat(changed.rematchScheduled()).isTrue();
+        assertThat(changed.matchingStatus()).isEqualTo(QUEUED);
         await().atMost(6, TimeUnit.SECONDS).untilAsserted(() ->
                 assertThat(query.list(owner, key.cardId(), null, false, 0, 5).totalElements()).isOne());
         verify(client, times(3)).rank(any());
@@ -128,6 +176,8 @@ class CardMatchingIntegrationTest {
         update.update(owner, key.cardId(), edit(next, "남색 카드지갑"));
         store.apply(batch, reply(batch.request()));
         assertThat(query.list(owner, key.cardId(), null, false, 0, 5).content()).isEmpty();
+        store.failInitial(key);
+        assertThat(query.list(owner, key.cardId(), null, false, 0, 5).matchingStatus()).isEqualTo(QUEUED);
         var updated = store.prepare(new CardMatching.Requested(key.cardId(), next));
         store.apply(updated, reply(updated.request()));
         assertThat(notifications.countByUserIdAndReadAtIsNull(owner)).isEqualTo(5);
@@ -159,6 +209,7 @@ class CardMatchingIntegrationTest {
         card.close(SearchCardStatus.CLOSED, SearchCardCloseReason.SEARCH_STOPPED, LocalDateTime.now());
         store.apply(fresh, reply(fresh.request()));
         assertThat(store.prepare(key)).isNull();
+        assertThat(query.list(owner, key.cardId(), null, false, 0, 5).matchingStatus()).isEqualTo(INACTIVE);
         assertThat(notifications.countByUserIdAndReadAtIsNull(owner)).isZero();
         assertThat(candidates.findBySearchCardIdAndPoliceItemId(key.cardId(), item.getId())).isEmpty();
     }
@@ -205,6 +256,7 @@ class CardMatchingIntegrationTest {
         var id = analysis();
         var card = create.create(owner, new SearchCardCreateReqDTO(id, category, name, List.of("남색"),
                 null, "인조가죽", "은색 로고", List.of(), DATE, null, null, LOCATION));
+        assertThat(card.matchingStatus()).isEqualTo(QUEUED);
         return new CardMatching.Requested(card.searchCardId(), id);
     }
 

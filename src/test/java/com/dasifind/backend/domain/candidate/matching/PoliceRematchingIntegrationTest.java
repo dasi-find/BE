@@ -16,6 +16,8 @@ import com.dasifind.backend.domain.searchcard.analysis.entity.SearchCardAnalysis
 import com.dasifind.backend.domain.searchcard.analysis.repository.SearchCardAnalysisRepository;
 import com.dasifind.backend.domain.searchcard.entity.SearchCard;
 import com.dasifind.backend.domain.searchcard.model.SearchCardCloseReason;
+import com.dasifind.backend.domain.searchcard.model.MatchingStatus;
+import com.dasifind.backend.domain.searchcard.model.MatchingStatus.State;
 import com.dasifind.backend.domain.searchcard.model.SearchCardStatus;
 import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
 import com.dasifind.backend.domain.user.entity.User;
@@ -81,6 +83,45 @@ class PoliceRematchingIntegrationTest {
         userId = users.saveAndFlush(User.create(java.util.UUID.randomUUID() + "@example.org",
                 "encoded", "테스트", false)).getId();
         when(client.rank(any())).thenAnswer(call -> reply(call.getArgument(0)));
+    }
+
+    @Test
+    void requeuesInterruptedWorkWithoutChangingFailedOrFinishedComparisons() {
+        var initial = card("재시작등록", 1);
+        var refresh = card("재시작재비교", 1);
+        var failed = card("다시시도대기", 1);
+        var done = card("이미완료", 1);
+        assertThat(status(initial)).isEqualTo(MatchingStatus.UNKNOWN);
+        initial.markInitialMatch(State.RUNNING);
+        refresh.markRefreshMatch(State.RUNNING);
+        failed.markInitialMatch(State.FAILED);
+        done.markInitialMatch(State.COMPLETED);
+        cards.saveAllAndFlush(List.of(initial, refresh, failed, done));
+        store.requeueInterrupted();
+        assertThat(status(initial)).isEqualTo(MatchingStatus.QUEUED);
+        assertThat(status(refresh)).isEqualTo(MatchingStatus.QUEUED);
+        assertThat(status(failed)).isEqualTo(MatchingStatus.FAILED);
+        assertThat(status(done)).isEqualTo(MatchingStatus.NO_CANDIDATES);
+    }
+
+    private MatchingStatus status(SearchCard card) {
+        var latest = cards.findById(card.getId()).orElseThrow();
+        return latest.matchingStatus(count(card) > 0, LocalDateTime.now());
+    }
+
+    @Test
+    void keepsFailedRefreshAndCompletesOnNextScan() throws IOException {
+        var active = card("오류복구기타물품", 1);
+        doThrow(new IllegalArgumentException("bad response")).when(client).rank(any());
+        importer.importFile(snapshot(row("RETRYREFRESH", active.getItemName())));
+        await().atMost(6, TimeUnit.SECONDS).untilAsserted(() ->
+                assertThat(status(active)).isEqualTo(MatchingStatus.FAILED));
+        doAnswer(call -> reply(call.getArgument(0))).when(client).rank(any());
+        rematching.schedule();
+        await().atMost(6, TimeUnit.SECONDS).untilAsserted(() -> {
+            assertThat(status(active)).isEqualTo(MatchingStatus.COMPLETED);
+            assertThat(count(active)).isOne();
+        });
     }
 
     @Test

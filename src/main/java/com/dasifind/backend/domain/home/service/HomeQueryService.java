@@ -57,10 +57,11 @@ public class HomeQueryService {
         var stats = summaries.summarize(userId, cardIds);
         var cardDtos = activeCards.stream().map(card -> {
             LostLocation place = places.get(card.getId());
+            var summary = stats.getOrDefault(card.getId(), Summary.EMPTY);
             return new HomeResDTO.ActiveSearchCardResDTO(card.getId(), card.getItemName(), card.getStatus(),
                     ChronoUnit.DAYS.between(now.toLocalDate(), card.getSearchExpiresAt().toLocalDate()),
                     card.getLostDate(), place == null ? null : place.getPlaceName(),
-                    stats.getOrDefault(card.getId(), Summary.EMPTY).bestCandidateScore());
+                    summary.bestCandidateScore(), card.matchingStatus(summary.candidateCount() > 0, now));
         }).toList();
         var newCandidates = candidates.findNewForHome(userId, now, PageRequest.of(0, 5)).stream()
                 .map(candidate -> new HomeResDTO.NewCandidateResDTO(candidate.getId(),

@@ -12,7 +12,9 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.List;
 
 @Service
 @Transactional(readOnly = true)
@@ -48,7 +50,12 @@ public class CandidateQueryService {
             }
             content.add(CandidateListResDTO.CandidateListItemResDTO.from(candidate, rank));
         }
-        return new CandidateListResDTO(content, page, size, result.getTotalElements(), result.hasNext());
+        // A score filter or the excluded-items view must not change the card's overall status.
+        boolean hasCandidates = minScore == null && !includeExcluded
+                ? result.getTotalElements() > 0
+                : !candidates.summarizeByCardIds(userId, List.of(cardId)).isEmpty();
+        return new CandidateListResDTO(content, page, size, result.getTotalElements(), result.hasNext(),
+                card.matchingStatus(hasCandidates, LocalDateTime.now()));
     }
 
     public CandidateDetailResDTO detail(Long userId, Long candidateId) {
