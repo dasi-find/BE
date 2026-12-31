@@ -1,6 +1,7 @@
 package com.dasifind.backend.domain.candidate.controller;
 
 import com.dasifind.backend.domain.candidate.dto.request.CandidateFeedbackReqDTO;
+import com.dasifind.backend.domain.candidate.dto.response.CandidateContextResDTO;
 import com.dasifind.backend.domain.candidate.dto.response.CandidateDetailResDTO;
 import com.dasifind.backend.domain.candidate.dto.response.CandidateListResDTO;
 import com.dasifind.backend.domain.candidate.dto.response.CandidateFeedbackResDTO;
@@ -52,6 +53,12 @@ public class CandidateController {
     public ApiResDTO<CandidateDetailResDTO> detail(
             @AuthenticationPrincipal Jwt jwt, @PathVariable @Min(1) Long candidateId) {
         return ApiResDTO.success(queries.detail(Long.valueOf(jwt.getSubject()), candidateId));
+    }
+
+    @GetMapping("/api/v1/candidates/{candidateId}/context")
+    public ApiResDTO<CandidateContextResDTO> context(
+            @AuthenticationPrincipal Jwt jwt, @PathVariable @Min(1) Long candidateId) {
+        return ApiResDTO.success(queries.context(Long.valueOf(jwt.getSubject()), candidateId));
     }
 
     @PostMapping("/api/v1/candidates/{candidateId}/view")

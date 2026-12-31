@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.aMapWithSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -238,10 +239,44 @@ class CandidateApiIntegrationTest {
         mvc.perform(auth(get(listUrl()))).andExpect(jsonPath("$.result.totalElements").value(0));
         mvc.perform(auth(get(detailUrl(saved)))).andExpect(status().isNotFound());
         mvc.perform(auth(post(detailUrl(saved) + "/view"))).andExpect(status().isNotFound());
+        assertContext(saved, "OUTDATED");
         saved.replaceAssessment(saved.getScores(), BigDecimal.TEN, saved.getEvidenceCoverage(),
                 "m2", "p2", "s2", saved.getEvidence(), NOW.plusMinutes(2));
         candidates.flush();
         mvc.perform(auth(get(detailUrl(saved)))).andExpect(status().isOk());
+        assertContext(saved, "AVAILABLE");
+        assertThat(saved.getViewedAt()).isNull();
+    }
+
+    @Test
+    void 보관이_끝난_링크는_소유자에게만_카드번호와_상태를_알려준다() throws Exception {
+        Candidate ended = save("99", null);
+        ended.getPoliceItem().endCustody();
+        items.flush();
+        em.clear();
+        assertContext(ended, "CUSTODY_ENDED");
+        mvc.perform(request("context", ended).with(jwt().jwt(j -> j.subject(stranger.getId().toString())
+                        .claim("tokenType", "access"))))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("COMMON4031"))
+                .andExpect(jsonPath("$.result").value(nullValue()));
+        assertThat(candidates.findById(ended.getId()).orElseThrow().getViewedAt()).isNull();
+    }
+
+    @Test
+    void 카드가_삭제되면_알림_링크에서_카드번호를_돌려주지_않는다() throws Exception {
+        Candidate saved = save("82", null);
+        cards.delete(card);
+        cards.flush();
+        em.clear();
+        mvc.perform(auth(request("context", saved)))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("COMMON4041"))
+                .andExpect(jsonPath("$.result").value(nullValue()));
+    }
+
+    @Test
+    void 후보_링크의_ID는_양수여야_한다() throws Exception {
+        mvc.perform(auth(get("/api/v1/candidates/0/context")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("COMMON4001"));
     }
 
     @Test
@@ -266,6 +301,7 @@ class CandidateApiIntegrationTest {
         for (String action : List.of("detail", "view", "feedback", "clear")) {
             mvc.perform(auth(request(action, ended))).andExpect(status().isNotFound());
         }
+        assertContext(ended, "CUSTODY_ENDED");
         var retained = candidates.findById(ended.getId()).orElseThrow();
         assertThat(retained.getFeedback()).isNull();
         assertThat(retained.getViewedAt()).isNull();
@@ -278,12 +314,14 @@ class CandidateApiIntegrationTest {
                 null, null, null, null), NOW.plusMinutes(1));
         items.flush();
         mvc.perform(auth(get(detailUrl(saved)))).andExpect(status().isNotFound());
+        assertContext(saved, "OUTDATED");
         mvc.perform(auth(get(listUrl()))).andExpect(jsonPath("$.result.totalElements").value(0));
         Candidate legacy = save("90", null);
         em.createNativeQuery("update candidate set assessed_analysis_id=null, assessed_police_item_version=null where id=:id")
                 .setParameter("id", legacy.getId()).executeUpdate();
         em.clear();
         mvc.perform(auth(get(detailUrl(legacy)))).andExpect(status().isNotFound());
+        assertContext(legacy, "OUTDATED");
         mvc.perform(auth(get(listUrl()))).andExpect(jsonPath("$.result.totalElements").value(0));
     }
 
@@ -299,7 +337,7 @@ class CandidateApiIntegrationTest {
     @Test
     void 모든_경로에서_비로그인과_타인과_삭제사용자를_거절한다() throws Exception {
         Candidate saved = save("82", null);
-        for (String action : List.of("list", "detail", "view", "feedback", "clear")) {
+        for (String action : List.of("list", "detail", "context", "view", "feedback", "clear")) {
             mvc.perform(request(action, saved)).andExpect(status().isUnauthorized());
             mvc.perform(request(action, saved).with(jwt().jwt(j -> j.subject(stranger.getId().toString())
                             .claim("tokenType", "access"))))
@@ -317,6 +355,7 @@ class CandidateApiIntegrationTest {
     @Test
     void 존재하지_않는_리소스는_404다() throws Exception {
         for (var request : List.of(get("/api/v1/search-cards/999999999/candidates"),
+                get("/api/v1/candidates/999999999/context"),
                 get("/api/v1/candidates/999999999"), post("/api/v1/candidates/999999999/view"),
                 delete("/api/v1/candidates/999999999/feedback"),
                 put("/api/v1/candidates/999999999/feedback").contentType(MediaType.APPLICATION_JSON)
@@ -362,10 +401,19 @@ class CandidateApiIntegrationTest {
         assertThat(queries.detail(owner.getId(), saved.getId()).rank()).isEqualTo(1);
     }
 
+    private void assertContext(Candidate candidate, String expectedStatus) throws Exception {
+        mvc.perform(auth(request("context", candidate)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.code").value("COMMON2001"))
+                .andExpect(jsonPath("$.result", aMapWithSize(2)))
+                .andExpect(jsonPath("$.result.searchCardId").value(card.getId()))
+                .andExpect(jsonPath("$.result.status").value(expectedStatus));
+    }
+
     private MockHttpServletRequestBuilder request(String action, Candidate candidate) {
         return switch (action) {
             case "list" -> get(listUrl());
             case "detail" -> get(detailUrl(candidate));
+            case "context" -> get(detailUrl(candidate) + "/context");
             case "view" -> post(detailUrl(candidate) + "/view");
             case "feedback" -> put(detailUrl(candidate) + "/feedback").contentType(MediaType.APPLICATION_JSON)
                     .content("{\"feedback\":\"NOT_MINE\"}");
