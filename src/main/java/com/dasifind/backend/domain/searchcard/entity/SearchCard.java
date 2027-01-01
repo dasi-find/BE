@@ -55,6 +55,9 @@ public class SearchCard {
     @Column(name = "feature_description", nullable = false, columnDefinition = "TEXT")
     private String featureDescription;
 
+    @Column(name = "photo_analysis_consent", nullable = false)
+    private boolean photoAnalysisConsent;
+
     @Column(name = "lost_date", nullable = false)
     private LocalDate lostDate;
 
@@ -266,6 +269,14 @@ public class SearchCard {
 
     public String getFeatureDescription() {
         return featureDescription;
+    }
+
+    public boolean isPhotoAnalysisConsent() {
+        return photoAnalysisConsent;
+    }
+
+    public void setPhotoAnalysisConsent(boolean consent) {
+        this.photoAnalysisConsent = consent;
     }
 
     public LocalDate getLostDate() {

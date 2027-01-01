@@ -51,9 +51,9 @@ public class SearchCardAnalysisService {
         validateUser(userId);
         validateRequest(request);
 
-        List<AiAnalysisClientReqDTO.Image> images = request.imageIds().stream()
-                .map(imageId -> resolveImage(userId, imageId))
-                .toList();
+        var owned = request.imageIds().stream().map(id -> ownedImage(userId, id)).toList();
+        List<AiAnalysisClientReqDTO.Image> images = Boolean.TRUE.equals(request.photoAnalysisConsent())
+                ? owned.stream().map(this::resolveImage).toList() : List.of();
         AiAnalysisClientResDTO result = aiAnalysisClient.analyze(toClientRequest(request, images));
         validateResult(result);
         return save(userId, result);
@@ -123,8 +123,7 @@ public class SearchCardAnalysisService {
         return image;
     }
 
-    private AiAnalysisClientReqDTO.Image resolveImage(Long userId, Long imageId) {
-        SearchCardImage image = ownedImage(userId, imageId);
+    private AiAnalysisClientReqDTO.Image resolveImage(SearchCardImage image) {
         return new AiAnalysisClientReqDTO.Image(
                 image.getId(),
                 imageStorage.createDownloadUrl(image.getStorageKey()),

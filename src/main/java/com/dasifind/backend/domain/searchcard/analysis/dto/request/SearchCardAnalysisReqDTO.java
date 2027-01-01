@@ -1,11 +1,13 @@
 package com.dasifind.backend.domain.searchcard.analysis.dto.request;
 
+import com.dasifind.backend.domain.searchcard.dto.request.PhotoAnalysisConsentDeserializer;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PastOrPresent;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -21,6 +23,7 @@ public record SearchCardAnalysisReqDTO(
         @NotNull @PastOrPresent LocalDate lostDate,
         LocalTime lostStartTime,
         LocalTime lostEndTime,
-        @NotNull @Valid LostLocationReqDTO lostLocation
+        @NotNull @Valid LostLocationReqDTO lostLocation,
+        @JsonDeserialize(using = PhotoAnalysisConsentDeserializer.class) Boolean photoAnalysisConsent
 ) {
 }

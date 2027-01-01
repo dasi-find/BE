@@ -74,11 +74,15 @@ AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001
 
 ## 회원 탈퇴
 
-[회원 탈퇴 API와 삭제 범위](docs/integration/withdrawal.md)에 본인 확인, 전체 기기 세션 차단과 사진 삭제 재시도 경계를 정리했습니다. 현재 Flyway V15에서 동작합니다.
+[회원 탈퇴 API와 삭제 범위](docs/integration/withdrawal.md)에 본인 확인, 전체 기기 세션 차단과 사진 삭제 재시도 경계를 정리했습니다. 현재 Flyway V16에서 동작합니다.
 
 ## 수색카드 사진 수정
 
-`PATCH /api/v1/search-cards/{searchCardId}`의 선택 필드 `imageIds`는 저장할 최종 사진 ID 목록입니다. 기존 요청과 같이 생략하거나 null을 보내면 기존 사진을 유지합니다. 빈 배열은 모든 사진을 제거합니다. 총 5장까지 기존 사진과 본인의 새 미연결 사진을 함께 보낼 수 있습니다. 중복 ID나 다른 카드의 사진은 허용하지 않습니다. 새 분석에도 같은 사진을 전달합니다. 저장이 완료되면 빠진 사진의 실제 파일은 삭제 대기 작업으로 정리합니다.
+사진 보관과 [AI 사진 분석 동의](docs/integration/ai-analysis-api.md#사진-분석-동의)는 별개입니다. 입력 분석과 카드 등록·수정 시 `photoAnalysisConsent`를 각각 보냅니다. 명시적으로 동의한 경우에만 AI 서버에 수색카드 사진을 전달할 수 있습니다. 기본값은 기존 카드를 포함해 `false`입니다.
+
+[동시 수정 충돌을 방지](docs/integration/ai-analysis-api.md#수정-중-변경-충돌-방지)하려면 수정을 시작한 시점의 `analysis.analysisId`를 `expectedAnalysisId`로 전송합니다. 먼저 저장한 수정이 있으면 HTTP 409를 반환합니다. 사진 분석에 새로 동의할 때는 선택한 사진 ID를 반드시 포함합니다.
+
+`PATCH /api/v1/search-cards/{searchCardId}`의 선택 필드 `imageIds`는 저장할 최종 사진 ID 목록입니다. 기존 요청과 같이 생략하거나 null을 보내면 기존 사진을 유지합니다. 빈 배열은 모든 사진을 제거합니다. 총 5장까지 기존 사진과 본인의 새 미연결 사진을 함께 보낼 수 있습니다. 중복 ID나 다른 카드의 사진은 허용하지 않습니다. 저장이 완료되면 빠진 사진의 실제 파일은 삭제 대기 작업으로 정리합니다.
 
 ## 실행
 

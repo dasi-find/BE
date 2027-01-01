@@ -30,7 +30,8 @@ public record SearchCardDetailResDTO(
         LocalDateTime searchExpiresAt,
         int candidateCount,
         BigDecimal bestCandidateScore,
-        MatchingStatus matchingStatus
+        MatchingStatus matchingStatus,
+        boolean photoAnalysisConsent
 ) {
 
     public SearchCardDetailResDTO {
@@ -64,7 +65,8 @@ public record SearchCardDetailResDTO(
                 searchCard.getSearchExpiresAt(),
                 candidateCount,
                 bestCandidateScore,
-                searchCard.matchingStatus(bestCandidateScore != null, LocalDateTime.now())
+                searchCard.matchingStatus(bestCandidateScore != null, LocalDateTime.now()),
+                !images.isEmpty() && searchCard.isPhotoAnalysisConsent()
         );
     }
 }

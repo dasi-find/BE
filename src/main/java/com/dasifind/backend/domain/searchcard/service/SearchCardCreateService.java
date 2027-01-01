@@ -61,7 +61,9 @@ public class SearchCardCreateService {
 
         List<SearchCardImage> images = resolveImages(userId, request.imageIds());
         LocalDateTime now = LocalDateTime.now();
-        SearchCard searchCard = searchCardRepository.saveAndFlush(toEntity(userId, request, now));
+        SearchCard draft = toEntity(userId, request, now);
+        draft.setPhotoAnalysisConsent(!images.isEmpty() && Boolean.TRUE.equals(request.photoAnalysisConsent()));
+        SearchCard searchCard = searchCardRepository.saveAndFlush(draft);
 
         SearchCardLostLocationReqDTO location = request.lostLocation();
         lostLocationRepository.save(LostLocation.create(

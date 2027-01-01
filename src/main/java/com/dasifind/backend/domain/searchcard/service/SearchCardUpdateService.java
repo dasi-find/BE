@@ -65,6 +65,10 @@ public class SearchCardUpdateService {
         SearchCard searchCard = searchCardRepository.findByIdForUpdate(searchCardId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
         validateOwner(userId, searchCard);
+        Long previousAnalysisId = searchCard.getAnalysisId();
+        if (request.expectedAnalysisId() != null && !request.expectedAnalysisId().equals(previousAnalysisId)) {
+            throw new BusinessException(ErrorCode.DUPLICATE_REQUEST);
+        }
         LocalDateTime now = LocalDateTime.now();
         validateStatus(searchCard, now);
         validateAnalysis(userId, request.analysisId());
@@ -74,7 +78,12 @@ public class SearchCardUpdateService {
         if (request.imageIds() != null) {
             replaceImages(userId, searchCardId, request.imageIds());
         }
-        Long previousAnalysisId = searchCard.getAnalysisId();
+        // An omitted selection may preserve permission, never grant it for unseen attachments.
+        boolean consent = Boolean.TRUE.equals(request.photoAnalysisConsent())
+                && (request.imageIds() == null
+                    ? searchCard.isPhotoAnalysisConsent() && images.existsBySearchCardId(searchCardId)
+                    : !request.imageIds().isEmpty());
+        searchCard.setPhotoAnalysisConsent(consent);
         updateSearchCard(searchCard, request, now);
         updateLostLocation(lostLocation, request.lostLocation(), now);
         searchCardRepository.flush();

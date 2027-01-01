@@ -53,7 +53,7 @@
 
 ## 검증
 
-기본 H2 통합 테스트는 null/0 보존, 출처별 중복, 카드/습득물 중복, 재분석 교체, 카드 삭제 및 공유 데이터 보존을 확인한다. MySQL 전용 테스트는 [비교 상태](matching-recovery.md#비교-상태)를 추가한 V15까지 Flyway 실행과 실제 DB CHECK 제약을 검증한다.
+기본 H2 통합 테스트는 null/0 보존, 출처별 중복, 카드/습득물 중복, 재분석 교체, 카드 삭제 및 공유 데이터 보존을 확인한다. MySQL 전용 테스트는 [사진 분석 동의](ai-analysis-api.md#사진-분석-동의)를 추가한 V16까지 Flyway 실행과 실제 DB CHECK 제약을 검증한다.
 
 ```bash
 ./gradlew build

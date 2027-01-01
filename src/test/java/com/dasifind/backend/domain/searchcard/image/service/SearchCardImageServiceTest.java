@@ -1,5 +1,6 @@
 package com.dasifind.backend.domain.searchcard.image.service;
 
+import com.dasifind.backend.domain.searchcard.entity.SearchCard;
 import com.dasifind.backend.domain.searchcard.image.config.SearchCardImageProperties;
 import com.dasifind.backend.domain.searchcard.image.dto.response.SearchCardImageUploadResDTO;
 import com.dasifind.backend.domain.searchcard.image.entity.SearchCardImage;
@@ -7,6 +8,7 @@ import com.dasifind.backend.domain.searchcard.image.model.SearchCardImageType;
 import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageRepository;
 import com.dasifind.backend.domain.searchcard.image.storage.ImageStorage;
 import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageDeletionTaskRepository;
+import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
 import com.dasifind.backend.domain.searchcard.service.SearchCardWriteGuard;
 import com.dasifind.backend.domain.user.entity.User;
 import com.dasifind.backend.domain.user.repository.UserRepository;
@@ -15,6 +17,8 @@ import com.dasifind.backend.global.error.ErrorCode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -24,6 +28,7 @@ import org.springframework.util.unit.DataSize;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -43,6 +48,9 @@ class SearchCardImageServiceTest {
     private SearchCardImageRepository searchCardImageRepository;
 
     @Mock
+    private SearchCardRepository searchCards;
+
+    @Mock
     private UserRepository userRepository;
 
     @Mock
@@ -57,6 +65,7 @@ class SearchCardImageServiceTest {
     void setUp() {
         service = new SearchCardImageService(
                 searchCardImageRepository,
+                searchCards,
                 userRepository,
                 imageStorage,
                 new ImageFormatDetector(),
@@ -157,15 +166,21 @@ class SearchCardImageServiceTest {
         verify(imageStorage, never()).upload(anyString(), anyString(), any());
     }
 
-    @Test
-    void 본인이_업로드한_연결된_이미지를_DB와_S3에서_삭제한다() {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void 연결된_이미지를_삭제하고_마지막_이미지면_사진_분석_동의도_해제한다(boolean last) {
         SearchCardImage image = image(7L, "search-card-images/7/image.png");
         ReflectionTestUtils.setField(image, "searchCardId", 31L);
+        var card = org.mockito.Mockito.mock(SearchCard.class);
+        when(searchCards.findByIdForUpdate(31L)).thenReturn(Optional.of(card));
+        when(searchCardImageRepository.findForUpdateBySearchCardIdOrderByIdAsc(31L))
+                .thenReturn(last ? List.of(image) : List.of(image, image(7L, "other.png")));
         when(userRepository.existsById(7L)).thenReturn(true);
         when(searchCardImageRepository.findById(501L)).thenReturn(Optional.of(image));
 
         service.delete(7L, 501L);
 
+        verify(card, org.mockito.Mockito.times(last ? 1 : 0)).setPhotoAnalysisConsent(false);
         var inOrder = inOrder(searchCardImageRepository, imageStorage);
         inOrder.verify(searchCardImageRepository).delete(image);
         inOrder.verify(searchCardImageRepository).flush();

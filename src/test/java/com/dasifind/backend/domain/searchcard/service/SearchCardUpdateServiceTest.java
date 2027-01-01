@@ -178,6 +178,8 @@ class SearchCardUpdateServiceTest {
                 LocalTime.of(22, 0),
                 LocalTime.of(21, 0),
                 locationRequest(),
+                null,
+                false,
                 null
         );
         when(userRepository.existsById(7L)).thenReturn(true);
@@ -204,6 +206,8 @@ class SearchCardUpdateServiceTest {
                 null,
                 null,
                 locationRequest(),
+                null,
+                false,
                 null
         );
         when(userRepository.existsById(7L)).thenReturn(true);
@@ -233,6 +237,8 @@ class SearchCardUpdateServiceTest {
                 LocalTime.of(18, 0),
                 LocalTime.of(21, 0),
                 locationRequest(),
+                null,
+                false,
                 null
         );
     }

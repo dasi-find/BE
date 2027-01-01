@@ -59,6 +59,7 @@ class ManualAnalysisIntegrationTest {
 
         var first = result(post("/api/v1/search-card-analyses/manual").with(auth).contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsBytes(draft)), SearchCardAnalysisResDTO.class);
+        assertThat(first.photoAnalysisConsentSupported()).isTrue();
         assertThat(first.modelVersion()).isEqualTo("manual-v1");
         assertThat(first.materials()).isEmpty();
         assertThat(first.ocrText()).isNull();
@@ -79,7 +80,8 @@ class ManualAnalysisIntegrationTest {
         assertThat(edited.features()).allSatisfy(feature -> assertThat(feature).hasSizeLessThanOrEqualTo(500));
         assertThat(String.join("", edited.features())).isEqualTo(description);
 
-        draft.put("analysisId", edited.analysisId()).put("itemName", "남색 카드지갑");
+        draft.put("expectedAnalysisId", first.analysisId()).put("analysisId", edited.analysisId())
+                .put("itemName", "남색 카드지갑");
         var updated = result(patch("/api/v1/search-cards/{id}", created.searchCardId()).with(auth)
                 .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(draft)), SearchCardUpdateResDTO.class);
         var detail = result(get("/api/v1/search-cards/{id}", created.searchCardId()).with(auth), SearchCardDetailResDTO.class);
@@ -90,6 +92,14 @@ class ManualAnalysisIntegrationTest {
                 Integer.class, created.searchCardId(), edited.analysisId())).isOne();
         mvc.perform(get("/api/v1/search-cards/{id}/candidates", created.searchCardId()).with(auth))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.result.matchingStatus").value("QUEUED"));
+        assertThat(detail.photoAnalysisConsent()).isFalse();
+        assertThat(detail.analysis().analysisId()).isEqualTo(edited.analysisId());
+        // The stale write must fail before even looking up the already discarded first analysis.
+        draft.put("analysisId", first.analysisId());
+        mvc.perform(patch("/api/v1/search-cards/{id}", created.searchCardId()).with(auth)
+                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsBytes(draft)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("COMMON4091"));
         assertThat(detail.matchingStatus()).isEqualTo(QUEUED);
         mvc.perform(get("/api/v1/home").with(auth)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.activeSearchCards[0].matchingStatus").value("QUEUED"));

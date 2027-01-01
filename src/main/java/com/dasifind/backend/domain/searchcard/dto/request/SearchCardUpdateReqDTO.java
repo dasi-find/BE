@@ -6,6 +6,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PastOrPresent;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
@@ -23,6 +24,8 @@ public record SearchCardUpdateReqDTO(
         LocalTime lostStartTime,
         LocalTime lostEndTime,
         @NotNull @Valid SearchCardLostLocationReqDTO lostLocation,
-        @Size(max = 5) List<@NotNull @Positive Long> imageIds
+        @Size(max = 5) List<@NotNull @Positive Long> imageIds,
+        @JsonDeserialize(using = PhotoAnalysisConsentDeserializer.class) Boolean photoAnalysisConsent,
+        @Positive Long expectedAnalysisId
 ) {
 }
