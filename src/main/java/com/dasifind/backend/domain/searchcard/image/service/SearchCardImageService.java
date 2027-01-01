@@ -9,6 +9,7 @@ import com.dasifind.backend.domain.searchcard.image.model.SearchCardImageType;
 import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageRepository;
 import com.dasifind.backend.domain.searchcard.image.repository.SearchCardImageDeletionTaskRepository;
 import com.dasifind.backend.domain.searchcard.image.storage.ImageStorage;
+import com.dasifind.backend.domain.searchcard.repository.SearchCardRepository;
 import com.dasifind.backend.domain.searchcard.service.SearchCardWriteGuard;
 import com.dasifind.backend.domain.user.repository.UserRepository;
 import com.dasifind.backend.global.error.BusinessException;
@@ -27,6 +28,7 @@ public class SearchCardImageService {
     private static final String STORAGE_KEY_PREFIX = "search-card-images";
 
     private final SearchCardImageRepository searchCardImageRepository;
+    private final SearchCardRepository searchCards;
     private final UserRepository userRepository;
     private final ImageStorage imageStorage;
     private final ImageFormatDetector imageFormatDetector;
@@ -36,6 +38,7 @@ public class SearchCardImageService {
 
     public SearchCardImageService(
             SearchCardImageRepository searchCardImageRepository,
+            SearchCardRepository searchCards,
             UserRepository userRepository,
             ImageStorage imageStorage,
             ImageFormatDetector imageFormatDetector,
@@ -44,6 +47,7 @@ public class SearchCardImageService {
             SearchCardImageDeletionTaskRepository deletionTasks
     ) {
         this.searchCardImageRepository = searchCardImageRepository;
+        this.searchCards = searchCards;
         this.userRepository = userRepository;
         this.imageStorage = imageStorage;
         this.imageFormatDetector = imageFormatDetector;
@@ -92,6 +96,19 @@ public class SearchCardImageService {
             throw new BusinessException(ErrorCode.FORBIDDEN);
         }
 
+        Long cardId = image.getSearchCardId();
+        if (cardId != null) {
+            // As in card edits, lock the card before counting its remaining attachments.
+            var card = searchCards.findByIdForUpdate(cardId)
+                    .orElseThrow(() -> new BusinessException(ErrorCode.RESOURCE_NOT_FOUND));
+            var attached = searchCardImageRepository.findForUpdateBySearchCardIdOrderByIdAsc(cardId);
+            if (!attached.contains(image)) {
+                throw new BusinessException(ErrorCode.RESOURCE_NOT_FOUND);
+            }
+            if (attached.size() == 1) {
+                card.setPhotoAnalysisConsent(false);
+            }
+        }
         searchCardImageRepository.delete(image);
         searchCardImageRepository.flush();
         imageStorage.delete(image.getStorageKey());

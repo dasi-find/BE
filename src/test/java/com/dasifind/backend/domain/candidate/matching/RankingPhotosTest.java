@@ -39,6 +39,9 @@ class RankingPhotosTest {
         SearchCard card = mock();
         when(card.getId()).thenReturn(7L);
         when(card.getUserId()).thenReturn(4L);
+        when(card.getAnalysisId()).thenReturn(1L);
+        when(card.isPhotoAnalysisConsent()).thenReturn(true);
+        when(images.canComparePhoto(eq(4L), eq(1L), any())).thenReturn(true);
         var attached = List.of(
                 image(1, 9, 7, ACTUAL), image(2, 4, 3, ACTUAL), image(3, 4, 7, REFERENCE),
                 image(4, 4, 7, ACTUAL), image(5, 4, 7, ACTUAL));
@@ -71,6 +74,36 @@ class RankingPhotosTest {
     }
 
     @Test
+    void nonConsentingCardKeepsPublicPhotoComparisonWithoutAccessingPrivatePhotos() throws Exception {
+        var photos = photos();
+        SearchCard card = mock();
+        PoliceItem found = mock();
+        String hash = hash(jpeg);
+        when(found.getId()).thenReturn(10L);
+        when(found.getImageSha256()).thenReturn(hash);
+        Files.write(folder.resolve(hash + ".jpg"), jpeg);
+        var payload = photos.load(request(photos.snapshot(card, List.of(found))));
+        verifyNoInteractions(images, storage);
+        assertThat(payload.search().imageBase64()).isNull();
+        assertThat(payload.candidates().getFirst().imageBase64()).containsExactly(jpeg);
+        assertThat(payload.search().visualText()).isNotBlank();
+        assertThatThrownBy(() -> payload.validate(response(BigDecimal.ONE, null)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void revokedOrReplacedCardPhotoCannotLeaveDuringRanking() {
+        var photos = photos();
+        when(images.canComparePhoto(eq(4L), eq(1L), any())).thenReturn(false, true, false);
+        var request = request(sources("missing"));
+        assertThat(photos.load(request).search().imageBase64()).isNull();
+        verifyNoInteractions(storage);
+        when(storage.read("private", 10485760)).thenReturn(jpeg);
+        assertThat(photos.load(request).search().imageBase64()).isNull();
+        verify(storage).read("private", 10485760);
+    }
+
+    @Test
     void disabledByDefaultAndRejectsUnexpectedImageScores() {
         var photos = new RankingPhotos(images, storage, new ImageFormatDetector(), " ");
         var payload = photos.load(request(photos.snapshot(mock(), List.of(mock(PoliceItem.class)))));
@@ -85,6 +118,7 @@ class RankingPhotosTest {
     void unreadableCardFallsBackToPhotoAgainstDescriptionOnly() throws Exception {
         var hash = hash(jpeg);
         Files.write(folder.resolve(hash + ".jpg"), jpeg);
+        when(images.canComparePhoto(eq(4L), eq(1L), any())).thenReturn(true);
         when(storage.read(anyString(), anyInt())).thenThrow(new ImageStorageException("unavailable", null));
         var payload = photos().load(request(sources(hash)));
         assertThat(payload.search().imageBase64()).isNull();
@@ -96,6 +130,7 @@ class RankingPhotosTest {
 
     @Test
     void ignoresChangedMissingOversizedAndLinkedFilesAndTruncatedUpload() throws Exception {
+        when(images.canComparePhoto(eq(4L), eq(1L), any())).thenReturn(true);
         when(storage.read(anyString(), anyInt())).thenReturn(new byte[]{1});
         var hash = hash(jpeg);
         var file = folder.resolve(hash + ".jpg");
@@ -121,7 +156,7 @@ class RankingPhotosTest {
     }
 
     private RankingPhotos.Sources sources(String hash) {
-        return new RankingPhotos.Sources(new RankingPhotos.CardPhoto("private", jpeg.length, "image/jpeg"),
+        return new RankingPhotos.Sources(new RankingPhotos.CardPhoto(4L, 1L, "private", jpeg.length, "image/jpeg"),
                 Map.of("10", hash));
     }
 

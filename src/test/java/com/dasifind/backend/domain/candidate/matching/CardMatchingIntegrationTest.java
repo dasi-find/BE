@@ -255,7 +255,7 @@ class CardMatchingIntegrationTest {
     private CardMatching.Requested register(String category, String name) {
         var id = analysis();
         var card = create.create(owner, new SearchCardCreateReqDTO(id, category, name, List.of("남색"),
-                null, "인조가죽", "은색 로고", List.of(), DATE, null, null, LOCATION));
+                null, "인조가죽", "은색 로고", List.of(), DATE, null, null, LOCATION, false));
         assertThat(card.matchingStatus()).isEqualTo(QUEUED);
         return new CardMatching.Requested(card.searchCardId(), id);
     }
@@ -268,7 +268,7 @@ class CardMatchingIntegrationTest {
 
     private SearchCardUpdateReqDTO edit(Long analysis, String name) {
         return new SearchCardUpdateReqDTO(analysis, "WALLET", name, List.of("남색"), null,
-                "인조가죽", "은색 로고 수정", DATE, null, null, LOCATION, null);
+                "인조가죽", "은색 로고 수정", DATE, null, null, LOCATION, null, false, null);
     }
 
     private PoliceItem seed(String id, String name, String category) {

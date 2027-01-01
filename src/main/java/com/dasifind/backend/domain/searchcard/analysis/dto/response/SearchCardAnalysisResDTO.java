@@ -13,7 +13,8 @@ public record SearchCardAnalysisResDTO(
         List<String> materials,
         String ocrText,
         List<String> features,
-        String modelVersion
+        String modelVersion,
+        boolean photoAnalysisConsentSupported
 ) {
     public static SearchCardAnalysisResDTO from(SearchCardAnalysis analysis) {
         return new SearchCardAnalysisResDTO(
@@ -25,7 +26,8 @@ public record SearchCardAnalysisResDTO(
                 List.copyOf(analysis.getMaterials()),
                 analysis.getOcrText(),
                 List.copyOf(analysis.getFeatures()),
-                analysis.getModelVersion()
+                analysis.getModelVersion(),
+                true
         );
     }
 }

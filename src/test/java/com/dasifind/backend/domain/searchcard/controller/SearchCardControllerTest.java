@@ -253,6 +253,19 @@ class SearchCardControllerTest {
                 .andExpect(status().isBadRequest());
     }
 
+    @ParameterizedTest
+    @ValueSource(longs = {0, -1})
+    void 수정_전_분석_ID는_양수여야_한다(long expected) throws Exception {
+        String request = validUpdateRequest().replace("\"analysisId\": 902,",
+                "\"analysisId\": 902, \"expectedAnalysisId\": " + expected + ",");
+        mockMvc.perform(patch("/api/v1/search-cards/12")
+                        .with(jwt().jwt(jwt -> jwt.subject("7").claim("tokenType", "access")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON4001"));
+    }
+
     @Test
     void 수색카드_수정은_인증이_필요하다() throws Exception {
         mockMvc.perform(patch("/api/v1/search-cards/12")
@@ -288,6 +301,7 @@ class SearchCardControllerTest {
                         "카페에서 나올 때까지는 있었어요."
                 ),
                 new SearchCardDetailAnalysisResDTO(
+                        801L,
                         List.of("앞면 은색 로고"),
                         "preprocess-v1"
                 ),
@@ -295,7 +309,8 @@ class SearchCardControllerTest {
                 LocalDateTime.of(2026, 9, 16, 23, 59, 59),
                 0,
                 null,
-                MatchingStatus.NO_CANDIDATES
+                MatchingStatus.NO_CANDIDATES,
+                false
         );
         when(searchCardDetailQueryService.getMySearchCard(7L, 12L)).thenReturn(response);
 
@@ -310,6 +325,7 @@ class SearchCardControllerTest {
                 .andExpect(jsonPath("$.result.images[0].imageType").value("REFERENCE"))
                 .andExpect(jsonPath("$.result.lostLocation.placeName")
                         .value("판교역 스타벅스"))
+                .andExpect(jsonPath("$.result.analysis.analysisId").value(801))
                 .andExpect(jsonPath("$.result.analysis.features[0]")
                         .value("앞면 은색 로고"))
                 .andExpect(jsonPath("$.result.candidateCount").value(0))

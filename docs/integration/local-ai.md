@@ -65,7 +65,7 @@ python3 -m pip install -r requirements-photos.txt
 python3 -m collectors.police_photos --watch --selection data/selected.json --max-downloads 30
 ```
 
-사진을 지원하는 **AI** 버전을 먼저 준비한다. **BE**는 V15까지 적용한 로컬 DB로 다음과 같이 실행한다.
+사진을 지원하는 **AI** 버전을 먼저 준비한다. **BE**는 V16까지 적용한 로컬 DB로 다음과 같이 실행한다.
 
 ```bash
 AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001 ./gradlew bootRun \
@@ -83,6 +83,7 @@ AI_ANALYSIS_BASE_URL=http://127.0.0.1:8001 ./gradlew bootRun \
 ### 사진 처리 기준
 
 - `image_sha256`은 JPEG 바이트의 SHA-256 소문자 64자리다. 필드 생략 시 기존 사진을 유지하고 명시적인 null은 연결을 해제한다. 값이 바뀌면 습득물 버전이 바뀌고 활성 카드에 대해 다시 평가한다. 폴더 설정만 바꾸거나 파일만 복구하면 기존 평가를 자동으로 다시 계산하지 않는다.
+- [사진 분석에 동의](ai-analysis-api.md#사진-분석-동의)한 활성 카드만 사용자 사진을 읽는다. 기존 카드와 동의하지 않은 카드에서도 공개 습득물 사진은 수색카드의 글과 비교할 수 있다.
 - BE는 카드에 연결된 본인 사진 중 실제 사진을 우선하고 없으면 참고 사진을 쓴다. 같은 유형에서는 등록 ID가 가장 작은 1장을 고른다. 카드 사진은 최대 10 MiB, 습득물은 파일명과 내용이 일치하는 최대 256 KiB JPEG만 사용한다. 개인 저장소 키나 로컬 경로를 순위 요청에 넣지 않는다.
 - 등록 전 입력 분석과 등록 후 순위 비교는 별도다. 순위 요청은 비교할 사진을 `imageBase64`로, 반대편 사진과 비교할 글을 `visualText`로 보낸다. 사진을 읽지 못하면 남은 정보로 비교한다. 두 사진이 있으면 사진끼리도 비교한다. 사진 항목 점수를 받은 후보의 `scorePolicyVersion`은 `ranking-photo-v1`이다. 사진 파일은 후보 상세의 공개 URL로 변환하지 않는다.
 - GPT Vision으로 사진을 보내는 단계는 서비스에 연결하지 않았다. 로컬 AI로 처리한다.

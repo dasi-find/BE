@@ -18,6 +18,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -43,7 +44,7 @@ class RankingPhotos {
         this.directory = folder.isBlank() ? null : Path.of(folder).toAbsolutePath().normalize();
     }
 
-    record CardPhoto(String key, long size, String type) {
+    record CardPhoto(Long imageId, Long analysisId, String key, long size, String type) {
         @Override public String toString() { return "CardPhoto[redacted]"; }
     }
     record Sources(CardPhoto card, Map<String, String> hashes) {
@@ -54,12 +55,7 @@ class RankingPhotos {
     // Capture identifiers in the same transaction as the card and police record versions.
     Sources snapshot(SearchCard card, List<PoliceItem> items) {
         if (directory == null) return Sources.NONE;
-        var photo = images.findAllBySearchCardIdOrderByIdAsc(card.getId()).stream()
-                .filter(i -> card.getUserId().equals(i.getUserId()) && card.getId().equals(i.getSearchCardId()))
-                .filter(i -> i.getFileSize() > 0 && i.getFileSize() <= CARD_LIMIT)
-                .min(Comparator.comparing((SearchCardImage i) -> i.getImageType() != SearchCardImageType.ACTUAL)
-                        .thenComparing(SearchCardImage::getId))
-                .map(i -> new CardPhoto(i.getStorageKey(), i.getFileSize(), i.getContentType())).orElse(null);
+        var photo = card.isPhotoAnalysisConsent() ? selectedPhoto(card) : null;
         var hashes = new HashMap<String, String>();
         for (var item : items) {
             if (item.getImageSha256() != null) hashes.put(item.getId().toString(), item.getImageSha256());
@@ -67,16 +63,33 @@ class RankingPhotos {
         return new Sources(photo, Map.copyOf(hashes));
     }
 
+    private CardPhoto selectedPhoto(SearchCard card) {
+        return images.findAllBySearchCardIdOrderByIdAsc(card.getId()).stream()
+                .filter(i -> card.getUserId().equals(i.getUserId()) && card.getId().equals(i.getSearchCardId()))
+                .filter(i -> i.getFileSize() > 0 && i.getFileSize() <= CARD_LIMIT)
+                .min(Comparator.comparing((SearchCardImage i) -> i.getImageType() != SearchCardImageType.ACTUAL)
+                        .thenComparing(SearchCardImage::getId))
+                .map(i -> new CardPhoto(i.getId(), card.getAnalysisId(), i.getStorageKey(),
+                        i.getFileSize(), i.getContentType())).orElse(null);
+    }
+
     // The HTTP client calls this only after the read transaction has ended.
     RankingClient.PhotoRequest load(RankingClient.Request request) {
         var sources = request.sources();
         var search = request.search();
-        byte[] query = readCard(sources.card());
         var rows = request.candidates().stream().map(found -> {
             var bytes = readFound(sources.hashes().get(found.itemId()));
-            String text = query == null ? null : visualText(found.attributes(), found.title(), found.description());
-            return new RankingClient.PhotoItem<>(found, text, bytes);
+            return new RankingClient.PhotoItem<>(found, null, bytes);
         }).toList();
+        // Check the current consent after reading the public files, immediately before sending.
+        byte[] query = readCard(sources.card());
+        if (query != null) {
+            rows = rows.stream().map(row -> {
+                var found = row.fields();
+                String text = visualText(found.attributes(), found.title(), found.description());
+                return new RankingClient.PhotoItem<>(found, text, row.imageBase64());
+            }).toList();
+        }
         String text = rows.stream().noneMatch(r -> r.imageBase64() != null)
                 ? null : visualText(search.attributes(), search.title(), search.description());
         return new RankingClient.PhotoRequest(new RankingClient.PhotoItem<>(search, text, query),
@@ -92,15 +105,20 @@ class RankingPhotos {
     }
 
     private byte[] readCard(CardPhoto photo) {
-        if (photo == null || directory == null) return null;
+        // A queued snapshot can outlive an edit or deletion. Check before and after slow object storage I/O.
+        if (photo == null || directory == null || !permitted(photo)) return null;
         try {
             byte[] content = storage.read(photo.key(), CARD_LIMIT);
             if (content != null && content.length == photo.size()
-                    && formats.detect(content).contentType().equals(photo.type())) return content;
+                    && formats.detect(content).contentType().equals(photo.type()) && permitted(photo)) return content;
         } catch (ImageStorageException | BusinessException unavailable) {
             // Never log private keys, photos or storage exceptions with object URLs.
         }
         return null;
+    }
+
+    private boolean permitted(CardPhoto photo) {
+        return images.canComparePhoto(photo.imageId(), photo.analysisId(), LocalDateTime.now());
     }
 
     private byte[] readFound(String hash) {

@@ -111,6 +111,7 @@ class LocalAiIntegrationTest {
         draft.put("category", "WALLET").put("itemName", "카드지갑")
                 .put("featureDescription", "가죽 지갑 앞면에 은색 로고").put("lostDate", "2025-08-17");
         draft.putArray("color").add("파랑");
+        draft.put("photoAnalysisConsent", photoIds.length > 0);
         var images = draft.putArray("imageIds");
         for (Long photoId : photoIds) images.add(photoId);
         draft.putObject("lostLocation").put("placeName", "판교역").put("address", "경기도 성남시 분당구")
@@ -128,6 +129,8 @@ class LocalAiIntegrationTest {
         draft.putArray("color").add("남색");
         var created = result(post("/api/v1/search-cards").contentType(MediaType.APPLICATION_JSON)
                 .content(mapper.writeValueAsBytes(draft)), SearchCardCreateResDTO.class);
+        var detail = result(get("/api/v1/search-cards/{id}", created.searchCardId()), SearchCardDetailResDTO.class);
+        assertThat(detail.photoAnalysisConsent()).isEqualTo(photoIds.length > 0);
         return cards.findById(created.searchCardId()).orElseThrow();
     }
 

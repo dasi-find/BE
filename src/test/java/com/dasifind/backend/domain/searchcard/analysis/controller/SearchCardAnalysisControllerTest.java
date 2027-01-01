@@ -55,7 +55,8 @@ class SearchCardAnalysisControllerTest {
                         List.of("LEATHER"),
                         null,
                         List.of("앞면 은색 로고"),
-                        "preprocess-v1"
+                        "preprocess-v1",
+                        true
                 )
         );
 
@@ -65,6 +66,7 @@ class SearchCardAnalysisControllerTest {
                         .content(validRequest()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.analysisId").value(801))
+                .andExpect(jsonPath("$.result.photoAnalysisConsentSupported").value(true))
                 .andExpect(jsonPath("$.result.itemName").value("CARD_WALLET"))
                 .andExpect(jsonPath("$.result.colors[0]").value("NAVY"))
                 .andExpect(jsonPath("$.result.modelVersion").value("preprocess-v1"));
@@ -81,6 +83,19 @@ class SearchCardAnalysisControllerTest {
                         .content("{}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("COMMON4004"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"1", "\"true\"", "{}", "[true]"})
+    void 사진_분석_동의는_JSON_불리언만_허용한다(String invalid) throws Exception {
+        String request = validRequest().replace("\"imageIds\": []",
+                "\"imageIds\": [], \"photoAnalysisConsent\": " + invalid);
+        mockMvc.perform(post("/api/v1/search-card-analyses")
+                        .with(jwt().jwt(jwt -> jwt.subject("7").claim("tokenType", "access")))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(request))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMON4001"));
     }
 
     @Test
@@ -117,6 +132,7 @@ class SearchCardAnalysisControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.isSuccess").value(true))
                 .andExpect(jsonPath("$.result.analysisId").value(801))
+                .andExpect(jsonPath("$.result.photoAnalysisConsentSupported").value(true))
                 .andExpect(jsonPath("$.result.colors[1]").value("BLACK"))
                 .andExpect(jsonPath("$.result.features[0]").value("앞면 은색 로고"));
 
@@ -162,7 +178,8 @@ class SearchCardAnalysisControllerTest {
                 List.of("LEATHER"),
                 null,
                 List.of("앞면 은색 로고"),
-                "preprocess-v1"
+                "preprocess-v1",
+                true
         );
     }
 

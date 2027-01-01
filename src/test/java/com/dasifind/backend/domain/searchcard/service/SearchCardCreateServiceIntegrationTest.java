@@ -19,6 +19,8 @@ import com.dasifind.backend.domain.user.repository.UserRepository;
 import com.dasifind.backend.global.error.BusinessException;
 import com.dasifind.backend.global.error.ErrorCode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -82,6 +84,20 @@ class SearchCardCreateServiceIntegrationTest {
         assertThat(location.getPlaceName()).isEqualTo("판교역");
         assertThat(location.getLatitude()).isEqualByComparingTo("37.3947000");
         assertThat(attachedImage.getSearchCardId()).isEqualTo(searchCard.getId());
+        assertThat(searchCard.isPhotoAnalysisConsent()).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"true, true, true", "true,,false", "false, true, false"})
+    void 사진과_명시적인_동의가_모두_있어야_사진_분석을_허용한다(
+            boolean withImage, Boolean consent, boolean expected
+    ) {
+        Long owner = saveUser("photo-consent@example.com").getId();
+        List<Long> imageIds = withImage ? List.of(saveImage(owner, "opt-in.png").getId()) : List.of();
+        var created = searchCardCreateService.create(owner,
+                request(saveAnalysis(owner).getId(), imageIds, consent));
+        var card = searchCardRepository.findById(created.searchCardId()).orElseThrow();
+        assertThat(card.isPhotoAnalysisConsent()).isEqualTo(expected);
     }
 
     @Test
@@ -219,6 +235,10 @@ class SearchCardCreateServiceIntegrationTest {
     }
 
     private SearchCardCreateReqDTO request(Long analysisId, List<Long> imageIds) {
+        return request(analysisId, imageIds, false);
+    }
+
+    private SearchCardCreateReqDTO request(Long analysisId, List<Long> imageIds, Boolean consent) {
         return new SearchCardCreateReqDTO(
                 analysisId,
                 " WALLET ",
@@ -237,7 +257,8 @@ class SearchCardCreateServiceIntegrationTest {
                         new BigDecimal("37.3947"),
                         new BigDecimal("127.1112"),
                         null
-                )
+                ),
+                consent
         );
     }
 
@@ -259,7 +280,8 @@ class SearchCardCreateServiceIntegrationTest {
                 original.lostDate(),
                 lostStartTime,
                 lostEndTime,
-                original.lostLocation()
+                original.lostLocation(),
+                original.photoAnalysisConsent()
         );
     }
 }

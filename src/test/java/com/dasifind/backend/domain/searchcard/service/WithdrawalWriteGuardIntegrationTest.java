@@ -51,7 +51,7 @@ class WithdrawalWriteGuardIntegrationTest {
         var user = users.saveAndFlush(User.create("ai@example.org", "encoded", "테스트", false));
         var request = new SearchCardAnalysisReqDTO("WALLET", "지갑", List.of(), null, "남색 가죽 지갑",
                 List.of(), LocalDate.now(), null, null,
-                new LostLocationReqDTO("역", "주소", BigDecimal.ONE, BigDecimal.ONE, null));
+                new LostLocationReqDTO("역", "주소", BigDecimal.ONE, BigDecimal.ONE, null), false);
         when(ai.analyze(any())).thenAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             users.deleteById(user.getId());

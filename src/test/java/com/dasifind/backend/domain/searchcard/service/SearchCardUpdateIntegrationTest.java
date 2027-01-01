@@ -137,6 +137,56 @@ class SearchCardUpdateIntegrationTest {
     }
 
     @Test
+    void 이전_화면의_저장은_다른_기기에서_해제한_동의와_사진을_덮어쓰지_못한다() {
+        Long owner = user("two-tabs");
+        Long cardId = card(owner);
+        var card = searchCardRepository.findById(cardId).orElseThrow();
+        var photo = image(owner, cardId, "kept");
+        var extra = image(owner, null, "not-attached");
+        var oldAnalysis = saveAnalysis(owner, "NAVY").getId();
+        service.update(owner, cardId, request(oldAnalysis, List.of(photo.getId()), true, card.getAnalysisId()));
+        assertThat(card.isPhotoAnalysisConsent()).isTrue();
+
+        var current = saveAnalysis(owner, "NAVY").getId();
+        service.update(owner, cardId, request(current, null, false, oldAnalysis));
+        var stale = request(saveAnalysis(owner, "NAVY").getId(), List.of(extra.getId()), true, oldAnalysis);
+        assertThatThrownBy(() -> service.update(owner, cardId, stale))
+                .isInstanceOfSatisfying(BusinessException.class,
+                        error -> assertThat(error.getErrorCode()).isEqualTo(ErrorCode.DUPLICATE_REQUEST));
+        assertThat(card.getAnalysisId()).isEqualTo(current);
+        assertThat(card.isPhotoAnalysisConsent()).isFalse();
+        assertThat(photo.getSearchCardId()).isEqualTo(cardId);
+        assertThat(extra.getSearchCardId()).isNull();
+        assertThat(deletions.findAll()).isEmpty();
+    }
+
+    @Test
+    void 사진을_유지하면서_동의를_변경하고_사진을_비우면_동의를_해제한다() {
+        Long owner = user("photo-consent");
+        Long cardId = card(owner);
+        var photo = image(owner, cardId, "consent");
+        var card = searchCardRepository.findById(cardId).orElseThrow();
+        assertThat(card.isPhotoAnalysisConsent()).isFalse();
+        service.update(owner, cardId, request(saveAnalysis(owner, "NAVY").getId(), null, true));
+        assertThat(card.isPhotoAnalysisConsent()).isFalse();
+        service.update(owner, cardId, request(saveAnalysis(owner, "NAVY").getId(), List.of(photo.getId()), true));
+        assertThat(card.isPhotoAnalysisConsent()).isTrue();
+        service.update(owner, cardId, request(saveAnalysis(owner, "NAVY").getId(), null, true));
+        assertThat(card.isPhotoAnalysisConsent()).isTrue();
+        var previous = card.getAnalysisId();
+        assertThat(searchCardImageRepository.canComparePhoto(photo.getId(), previous, LocalDateTime.now())).isTrue();
+        service.update(owner, cardId, request(saveAnalysis(owner, "NAVY").getId(), null, false));
+        assertThat(searchCardImageRepository.canComparePhoto(photo.getId(), card.getAnalysisId(), LocalDateTime.now())).isFalse();
+        assertThat(card.isPhotoAnalysisConsent()).isFalse();
+        assertThat(searchCardImageRepository.findById(photo.getId())).isPresent();
+        service.update(owner, cardId, request(saveAnalysis(owner, "NAVY").getId(), List.of(photo.getId()), true));
+        assertThat(card.isPhotoAnalysisConsent()).isTrue();
+        assertThat(searchCardImageRepository.canComparePhoto(photo.getId(), previous, LocalDateTime.now())).isFalse();
+        service.update(owner, cardId, request(saveAnalysis(owner, "NAVY").getId(), List.of(), true));
+        assertThat(card.isPhotoAnalysisConsent()).isFalse();
+    }
+
+    @Test
     void 선택한_기존_사진과_새_사진만_연결하고_나머지는_삭제_예약한다() {
         Long owner = user("owner");
         Long card = card(owner);
@@ -233,6 +283,14 @@ class SearchCardUpdateIntegrationTest {
     }
 
     private SearchCardUpdateReqDTO request(Long analysisId, List<Long> imageIds) {
+        return request(analysisId, imageIds, null);
+    }
+
+    private SearchCardUpdateReqDTO request(Long analysisId, List<Long> imageIds, Boolean consent) {
+        return request(analysisId, imageIds, consent, null);
+    }
+
+    private SearchCardUpdateReqDTO request(Long analysisId, List<Long> imageIds, Boolean consent, Long expectedAnalysisId) {
         return new SearchCardUpdateReqDTO(
                 analysisId,
                 "WALLET",
@@ -251,7 +309,9 @@ class SearchCardUpdateIntegrationTest {
                         new BigDecimal("127.1112000"),
                         "카페에서 마지막으로 사용했습니다."
                 ),
-                imageIds
+                imageIds,
+                consent,
+                expectedAnalysisId
         );
     }
 }

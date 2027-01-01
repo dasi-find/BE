@@ -111,7 +111,7 @@ class SearchCardAnalysisServiceTest {
         when(aiAnalysisClient.analyze(any())).thenReturn(aiResult());
         when(analysisRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
-        service.analyze(7L, request(List.of(501L)));
+        service.analyze(7L, request(List.of(501L), true));
 
         ArgumentCaptor<AiAnalysisClientReqDTO> requestCaptor =
                 ArgumentCaptor.forClass(AiAnalysisClientReqDTO.class);
@@ -123,6 +123,24 @@ class SearchCardAnalysisServiceTest {
                         SearchCardImageType.ACTUAL
                 )
         );
+    }
+
+    @Test
+    void 동의하지_않은_사진은_소유권만_검사하고_AI에는_텍스트만_보낸다() {
+        var image = SearchCardImage.create(7L, "private.png", SearchCardImageType.ACTUAL, "image/png", 9);
+        when(userRepository.existsById(7L)).thenReturn(true);
+        when(imageRepository.findById(501L)).thenReturn(Optional.of(image));
+        when(userRepository.findByIdForUpdate(7L)).thenReturn(Optional.of(org.mockito.Mockito.mock(User.class)));
+        when(aiAnalysisClient.analyze(any())).thenReturn(aiResult());
+        when(analysisRepository.saveAndFlush(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        service.analyze(7L, request(List.of(501L)));
+        service.analyze(7L, request(List.of(501L), false));
+
+        var sent = ArgumentCaptor.forClass(AiAnalysisClientReqDTO.class);
+        verify(aiAnalysisClient, org.mockito.Mockito.times(2)).analyze(sent.capture());
+        assertThat(sent.getAllValues()).allSatisfy(value -> assertThat(value.images()).isEmpty());
+        verify(imageRepository, org.mockito.Mockito.times(2)).findById(501L);
+        verifyNoInteractions(imageStorage);
     }
 
     @Test
@@ -187,7 +205,8 @@ class SearchCardAnalysisServiceTest {
         SearchCardAnalysisReqDTO invalid = new SearchCardAnalysisReqDTO(
                 original.category(), original.itemName(), original.color(), original.brand(),
                 original.featureDescription(), original.imageIds(), original.lostDate(),
-                LocalTime.of(20, 0), LocalTime.of(18, 0), original.lostLocation()
+                LocalTime.of(20, 0), LocalTime.of(18, 0), original.lostLocation(),
+                false
         );
 
         assertError(invalid, ErrorCode.INVALID_REQUEST);
@@ -230,6 +249,10 @@ class SearchCardAnalysisServiceTest {
     }
 
     private SearchCardAnalysisReqDTO request(List<Long> imageIds) {
+        return request(imageIds, null);
+    }
+
+    private SearchCardAnalysisReqDTO request(List<Long> imageIds, Boolean consent) {
         return new SearchCardAnalysisReqDTO(
                 "WALLET",
                 "남색 카드지갑",
@@ -246,7 +269,8 @@ class SearchCardAnalysisServiceTest {
                         new BigDecimal("37.3947"),
                         new BigDecimal("127.1112"),
                         null
-                )
+                ),
+                consent
         );
     }
 
